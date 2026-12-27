@@ -466,3 +466,22 @@ body { background: var(--bg); }
 @media (max-width: 760px) {
   .admin-search { display: none; }
 }
+
+.admin-header { flex-wrap: wrap; gap: 10px; }
+.admin-tabs, .admin-actions, .page-head { flex-wrap: wrap; gap: 6px; }
+.admin-tabs { flex-basis: auto; }
+.admin-search { flex: 1 1 160px; }
+.form-card label, .hero-btn-row > *, .site-mini, .cat-name { min-width: 0; }
+.cat-name, .form-card { overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .admin-wrap { padding-inline: 12px; }
+  .admin-header { position: static; }
+  .admin-tabs { flex-basis: 100%; }
+  .admin-actions .btn, .tab { padding: 8px; }
+  .admin-actions kbd { display: none; }
+  .site-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); }
+  .page-head { gap: 12px; }
+  .form-card { padding: 14px; }
+  .hero-btn-row .icon-btn { grid-column: 4; grid-row: 1; }
+  .toast { width: max-content; max-width: 92vw; }
+}

@@ -1,5 +1,5 @@
 /* ====================================================================
- *  AzusaWebList — 渲染 & 交互 v2.1
+ *  AzusaWebList — 渲染 & 交互
  * ==================================================================== */
 (function () {
   const navEl       = document.getElementById("nav");
@@ -26,43 +26,25 @@
   const helpClose   = document.getElementById("helpClose");
 
   const cfg = window.SITE_CONFIG || {};
-  const state = {
-    keyword: "",
-    sort: "default",
-    activeCat: null,
-    engine: "local"
-  };
+  const state = { onlyFavorites: false, activeCat: null, engine: "local" };
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  const favoritesOnly = document.getElementById("favoritesOnly");
+  const savedStars = catalog.read("azusa.favorites", []);
+  const favorites = new Set(Array.isArray(savedStars) ? savedStars : []);
+  let matches = [];
 
   // 点击次数统计
   const HITS_KEY = "azusa.hits";
   function getHits() {
-    try { return JSON.parse(localStorage.getItem(HITS_KEY) || "{}"); }
-    catch { return {}; }
+    const hits = catalog.read(HITS_KEY, {});
+    return hits && typeof hits === "object" && !Array.isArray(hits) ? hits : {};
   }
   function bumpHit(url) {
     const h = getHits();
     h[url] = (h[url] || 0) + 1;
-    localStorage.setItem(HITS_KEY, JSON.stringify(h));
+    try { localStorage.setItem(HITS_KEY, JSON.stringify(h)); }
+    catch { /* 不影响跳转 */ }
   }
-
-  // ---------- 初始化 ----------
-  applyVisualConfig();
-  if (cfg.title) {
-    heroTitle.textContent = cfg.title;
-    document.title = cfg.title + " — 网址导航";
-  }
-  if (heroSubtitle && cfg.subtitle) heroSubtitle.textContent = cfg.subtitle;
-  initTheme();
-  renderNav();
-  renderContent();
-  renderUptime();
-  renderHeroButtons();
-  initWallpaper();
-  initClockGreeting();
-  initPetals();
-  initContextMenu();
-  initShortcuts();
-  restoreFromHash();
 
   // ====================================================================
   //  外观
@@ -99,32 +81,48 @@
     document.documentElement.setAttribute("data-has-wp", "on");
 
     let idx = mode === "static" ? 0 : Math.floor(Math.random() * list.length);
-    setWallpaper(list[idx]);
-
-    wpShuffle.addEventListener("click", () => {
+    let pending;
+    function load() {
+      const img = new Image();
+      pending = img;
+      img.decoding = "async";
+      img.onload = () => {
+        if (pending !== img) return;
+        pageBg.classList.remove("fallback");
+        pageBg.style.backgroundImage = `url("${img.src}")`;
+      };
+      // 失败时保留渐变或上一张已成功加载的壁纸。
+      img.src = wallpaperUrl(list[idx]);
+    }
+    function next() {
       idx = (idx + 1) % list.length;
-      setWallpaper(list[idx]);
-    });
-
-    if (mode === "rotate" && cfg.wallpaperInterval > 0) {
+      load();
+    }
+    wpShuffle.hidden = list.length < 2;
+    wpShuffle.addEventListener("click", next);
+    if (!navigator.connection?.saveData) load();
+    if (list.length > 1 && mode === "rotate" && cfg.wallpaperInterval > 0 && cfg.enableAnimations !== false) {
       setInterval(() => {
-        idx = (idx + 1) % list.length;
-        setWallpaper(list[idx]);
-      }, cfg.wallpaperInterval * 1000);
+        if (!document.hidden && !reduceMotion.matches && !navigator.connection?.saveData) next();
+      }, Math.max(5, cfg.wallpaperInterval) * 1000);
     }
   }
-  function setWallpaper(url) {
-    if (!url) return;
-    const img = new Image();
-    img.onload = () => {
-      pageBg.classList.remove("fallback");
-      pageBg.style.backgroundImage = `url("${url}")`;
-    };
-    img.onerror = () => {
-      pageBg.classList.add("fallback");
-      pageBg.style.backgroundImage = "";
-    };
-    img.src = url;
+
+  function wallpaperUrl(src) {
+    if (!/^https?:\/\//i.test(src)) return src;
+    const url = new URL(src);
+    if (url.hostname !== "images.unsplash.com" || url.searchParams.has("s")) return src;
+    const params = url.searchParams;
+    const maxWidth = Number(params.get("w")) || 1920;
+    const size = innerWidth <= 600 ? [800, 1440] : innerWidth <= 1200 ? [1280, 960] : [1920, 1200];
+    if (!params.has("h") && !params.has("fit")) {
+      params.set("w", Math.min(maxWidth, size[0]));
+      params.set("h", Math.round(size[1] * Math.min(1, maxWidth / size[0])));
+      params.set("fit", "crop");
+    }
+    if (!params.has("fm")) params.set("auto", "format");
+    params.set("q", Math.min(Number(params.get("q")) || 70, 70));
+    return url.href;
   }
 
   // ====================================================================
@@ -164,7 +162,7 @@
       const label = `${b.icon || ""} ${b.label || ""}`.trim();
       const href = b.action === "url" ? (b.url || "#") : "#";
       const target = b.action === "url" && /^https?:\/\//.test(b.url || "") ? "_blank" : "";
-      return `<a class="tag" href="${href}" data-i="${i}" ${target ? `target="${target}" rel="noopener"` : ""}>${escapeHtml(label)}</a>`;
+      return `<a class="tag" href="${escapeAttr(href)}" data-i="${i}" ${target ? `target="${target}" rel="noopener"` : ""}>${escapeHtml(label)}</a>`;
     }).join("");
     heroTags.querySelectorAll(".tag").forEach(a => {
       a.addEventListener("click", e => {
@@ -183,14 +181,14 @@
       case "random": openRandom(); break;
       case "theme": toggleTheme(); break;
       case "shuffle-wp": wpShuffle?.click(); break;
-      case "scroll-top": window.scrollTo({ top: 0, behavior: "smooth" }); break;
+      case "scroll-top": window.scrollTo({ top: 0, behavior: reduceMotion.matches ? "instant" : "smooth" }); break;
       case "search-focus": searchInput?.focus(); break;
       case "petals-burst": petalBurst(); break;
     }
   }
   function openRandom() {
-    const all = window.CATEGORIES.flatMap(c => c.sites);
-    const pick = all[Math.floor(Math.random() * all.length)];
+    if (!matches.length) return toast("当前没有可打开的网站");
+    const pick = matches[Math.floor(Math.random() * matches.length)];
     if (pick?.url) {
       bumpHit(pick.url);
       window.open(pick.url, "_blank", "noopener");
@@ -199,142 +197,184 @@
   }
 
   // ====================================================================
-  //  侧边栏
-  // ====================================================================
-  function renderNav() {
-    navEl.innerHTML = window.CATEGORIES.map((c, i) => `
-      <div class="nav-item ${i === 0 ? "active" : ""}" data-cat="${c.id}">
-        <span class="nav-icon">${c.icon || "📁"}</span>
-        <span>${escapeHtml(c.name)}</span>
-        <span class="nav-count">${c.sites.length}</span>
-      </div>
-    `).join("");
+  //  分类与收藏
+  // 卡片与搜索索引只创建一次。筛选时只切换可见性，排序时移动原节点。
+  function buildCatalog() {
+    const fragment = document.createDocumentFragment();
+    const categories = window.CATEGORIES.map(cat => {
+      const icon = escapeHtml(cat.icon || "📁");
+      const name = escapeHtml(cat.name);
+      const nav = document.createElement("button");
+      nav.className = "nav-item";
+      nav.dataset.cat = cat.id;
+      nav.innerHTML = `<span class="nav-icon">${icon}</span><span>${name}</span><span class="nav-count"></span>`;
+      nav.addEventListener("click", () => jumpTo(cat.id));
+      navEl.append(nav);
 
-    navEl.addEventListener("click", e => {
-      const item = e.target.closest(".nav-item");
-      if (!item) return;
-      const id = item.dataset.cat;
-      jumpTo(id);
+      const section = document.createElement("section");
+      section.className = "category";
+      section.id = "cat-" + cat.id;
+      section.innerHTML = `
+        <h2 class="category-title">
+          <span class="icon-bubble">${icon}</span>
+          <span>${name}</span>
+          <span class="category-count"></span>
+        </h2>
+        <div class="grid"></div>`;
+      const grid = section.querySelector(".grid");
+      const entries = cat.sites.map((site, index) => {
+        const card = createCard(site, cat.id);
+        grid.append(card);
+        const text = [site.name, site.desc, site.url, cat.name].join(" ").toLowerCase();
+        return { site, card, text, index };
+      });
+      fragment.append(section);
+      return { section, grid, entries, nav, count: section.querySelector(".category-count"),
+        badge: nav.querySelector(".nav-count") };
     });
+    contentEl.append(fragment);
+    return categories;
   }
 
-  function jumpTo(id) {
+  function createCard(site, cat) {
+    const card = document.createElement("div");
+    card.className = "card";
+    const link = document.createElement("a");
+    link.className = "card-link";
+    link.href = site.url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.title = [site.name, site.desc, site.url].filter(Boolean).join("\n");
+    Object.assign(link.dataset, { url: site.url, name: site.name, cat });
+    link.innerHTML = `<span class="card-icon"></span>
+      <span class="card-body">
+        <span class="card-title">${escapeHtml(site.name)}</span>
+        <span class="card-desc">${escapeHtml(site.desc || hostOf(site.url))}</span>
+      </span>`;
+    const icon = link.firstElementChild;
+    icon.setAttribute("aria-hidden", "true");
+    if (site.color) icon.style.backgroundColor = site.color;
+    if (catalog.isWebUrl(site.icon)) {
+      const img = new Image();
+      img.alt = "";
+      img.loading = "lazy";
+      img.decoding = "async";
+      img.onerror = () => { icon.textContent = faviconFallback(site.url); };
+      img.src = site.icon;
+      icon.append(img);
+    } else {
+      icon.textContent = site.icon || faviconFallback(site.url);
+    }
+    const star = document.createElement("button");
+    star.className = "star";
+    star.dataset.url = site.url;
+    star.setAttribute("aria-label", "收藏 " + site.name);
+    updateStar(star);
+    card.append(link, star);
+    return card;
+  }
+
+  function updateStar(btn) {
+    const saved = favorites.has(btn.dataset.url);
+    btn.setAttribute("aria-pressed", String(saved));
+    btn.title = saved ? "取消收藏" : "加入收藏";
+    btn.textContent = saved ? "★" : "☆";
+  }
+
+  contentEl.addEventListener("click", e => {
+    const link = e.target.closest(".card-link");
+    if (link) return bumpHit(link.dataset.url);
+    const btn = e.target.closest(".star");
+    if (!btn) return;
+    const url = btn.dataset.url;
+    if (favorites.has(url)) favorites.delete(url);
+    else favorites.add(url);
+    try {
+      localStorage.setItem("azusa.favorites", JSON.stringify([...favorites]));
+    } catch { toast("无法保存收藏，仅在当前页面有效"); }
+    contentEl.querySelectorAll(".star").forEach(star => {
+      if (star.dataset.url === url) updateStar(star);
+    });
+    renderContent();
+  });
+  contentEl.addEventListener("contextmenu", e => {
+    const link = e.target.closest(".card-link");
+    if (!link) return;
+    e.preventDefault();
+    showContextMenu(e.clientX, e.clientY, link.dataset);
+  });
+
+  function renderContent() {
+    const query = state.engine === "local" ? searchInput.value.trim() : "";
+    const terms = query.toLowerCase().split(/\s+/);
+    searchClear.hidden = !searchInput.value;
+    matches = [];
+    for (const group of groups) {
+      let count = 0;
+      for (const { site, card, text } of group.entries) {
+        const show = (!state.onlyFavorites || favorites.has(site.url)) &&
+          (!query || terms.every(term => text.includes(term)));
+        if (card.hidden !== !show) card.hidden = !show;
+        if (show) {
+          matches.push(site);
+          count++;
+        }
+      }
+      if (group.visibleCount === count) continue;
+      group.visibleCount = count;
+      group.section.hidden = !count;
+      group.nav.hidden = !count;
+      group.count.textContent = "· " + count;
+      group.badge.textContent = count;
+    }
+    const total = matches.length;
+    resultInfo.textContent = query ? `共找到 ${total} 个匹配结果` :
+      state.onlyFavorites ? `已收藏 ${total} 个网站` : `共收录 ${groups.length} 个分类 · ${total} 个网站`;
+    document.getElementById("empty").hidden = total > 0;
+    if (!total) {
+      document.getElementById("emptyMessage").textContent = query
+        ? `没有找到与「${query}」相关的网站` : state.onlyFavorites
+          ? "点击网站旁的 ☆ 加入收藏" : "暂无网站";
+      document.getElementById("emptySearchExt").hidden = !query;
+    }
+    favoritesOnly.setAttribute("aria-pressed", String(state.onlyFavorites));
+    favoritesOnly.classList.toggle("active", state.onlyFavorites);
+    scheduleNavUpdate();
+  }
+
+  function jumpTo(id, smooth = true) {
     const target = document.getElementById("cat-" + id);
-    if (!target) return;
-    navEl.querySelectorAll(".nav-item").forEach(n =>
-      n.classList.toggle("active", n.dataset.cat === id));
-    window.scrollTo({ top: target.offsetTop - 10, behavior: "smooth" });
-    history.replaceState(null, "", "#" + id);
-    if (window.innerWidth <= 860) closeSidebar();
+    if (!target || target.hidden) return;
+    target.scrollIntoView({ behavior: smooth && !reduceMotion.matches ? "smooth" : "instant" });
+    if (smooth) history.replaceState(null, "", "#" + encodeURIComponent(id));
+    closeSidebar();
   }
 
   function restoreFromHash() {
-    const id = location.hash.slice(1);
-    if (!id) return;
-    setTimeout(() => {
-      const el = document.getElementById("cat-" + id);
-      if (el) window.scrollTo({ top: el.offsetTop - 10, behavior: "instant" });
-    }, 50);
+    try { jumpTo(decodeURIComponent(location.hash.slice(1)), false); }
+    catch { /* 忽略不完整的 URL 编码 */ }
   }
 
-  // ====================================================================
-  //  主内容
-  // ====================================================================
-  function renderContent() {
-    const kw = state.keyword.trim().toLowerCase();
-    let total = 0;
-
-    const html = window.CATEGORIES.map(cat => {
-      let sites = cat.sites.slice();
-      if (kw) {
-        sites = sites.filter(s =>
-          s.name.toLowerCase().includes(kw) ||
-          (s.desc || "").toLowerCase().includes(kw) ||
-          cat.name.toLowerCase().includes(kw)
-        );
+  let navFrame;
+  function scheduleNavUpdate() {
+    if (navFrame) return;
+    navFrame = requestAnimationFrame(() => {
+      navFrame = null;
+      const visible = groups.filter(g => !g.section.hidden);
+      const atBottom = scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 1;
+      let active = visible[0];
+      for (const group of visible) {
+        if (!atBottom && group.section.getBoundingClientRect().top > 80) break;
+        active = group;
       }
-      if (state.sort === "name") {
-        sites.sort((a, b) => a.name.localeCompare(b.name, "zh"));
-      } else if (state.sort === "popular") {
-        const hits = getHits();
-        sites.sort((a, b) => (hits[b.url] || 0) - (hits[a.url] || 0));
-      }
-      if (!sites.length) return "";
-      total += sites.length;
-
-      return `
-        <section class="category" id="cat-${cat.id}">
-          <h2 class="category-title">
-            <span class="icon-bubble">${cat.icon || "📁"}</span>
-            <span>${escapeHtml(cat.name)}</span>
-            <span class="category-count">· ${sites.length}</span>
-          </h2>
-          <div class="grid">
-            ${sites.map((s, i) => renderCard(s, i, cat.id)).join("")}
-          </div>
-        </section>
-      `;
-    }).join("");
-
-    contentEl.innerHTML = html || `
-      <div class="empty">
-        <div class="empty-icon">🌸</div>
-        <div>没有找到与 "<strong>${escapeHtml(state.keyword)}</strong>" 相关的网站</div>
-        <div style="margin-top:14px;">
-          <button class="chip" id="emptySearchExt">用外部引擎搜索</button>
-        </div>
-      </div>
-    `;
-
-    document.getElementById("emptySearchExt")?.addEventListener("click", () => {
-      const url = engineUrl(state.engine === "local" ? "google" : state.engine, state.keyword);
-      if (url) window.open(url, "_blank", "noopener");
+      backTop.classList.toggle("show", scrollY > 300);
+      if (state.activeCat === active) return;
+      state.activeCat?.nav.classList.remove("active");
+      state.activeCat?.nav.removeAttribute("aria-current");
+      active?.nav.classList.add("active");
+      active?.nav.setAttribute("aria-current", "location");
+      state.activeCat = active;
     });
-
-    if (kw) {
-      resultInfo.textContent = `共找到 ${total} 个匹配结果`;
-    } else {
-      const totalSites = window.CATEGORIES.reduce((n, c) => n + c.sites.length, 0);
-      resultInfo.textContent = `共收录 ${window.CATEGORIES.length} 个分类 · ${totalSites} 个网站`;
-    }
-
-    // 卡片点击：记录点击数 + 右键菜单
-    contentEl.querySelectorAll(".card").forEach(el => {
-      el.addEventListener("click", () => bumpHit(el.dataset.url));
-      el.addEventListener("contextmenu", e => {
-        e.preventDefault();
-        showContextMenu(e.clientX, e.clientY, {
-          url: el.dataset.url,
-          name: el.dataset.name,
-          cat: el.dataset.cat,
-        });
-      });
-    });
-  }
-
-  function renderCard(s, i, catId) {
-    const isImg = typeof s.icon === "string" && /^https?:\/\//.test(s.icon);
-    const iconHtml = isImg
-      ? `<img src="${s.icon}" alt="" loading="lazy" />`
-      : `<span>${s.icon || faviconFallback(s.url)}</span>`;
-    const bg = isImg ? "transparent" : (s.color || "var(--primary)");
-    const delay = Math.min(i * 30, 400);
-    return `
-      <a class="card"
-         href="${escapeAttr(s.url)}"
-         data-url="${escapeAttr(s.url)}"
-         data-name="${escapeAttr(s.name)}"
-         data-cat="${escapeAttr(catId)}"
-         target="_blank" rel="noopener"
-         title="${escapeAttr(s.name)}${s.desc ? '\n' + s.desc : ''}\n${s.url}"
-         style="animation-delay:${delay}ms">
-        <div class="card-icon" style="background:${bg}">${iconHtml}</div>
-        <div class="card-body">
-          <div class="card-title">${escapeHtml(s.name)}</div>
-          <div class="card-desc">${escapeHtml(s.desc || hostOf(s.url))}</div>
-        </div>
-      </a>
-    `;
   }
 
   function faviconFallback(url) {
@@ -352,62 +392,57 @@
   // ====================================================================
   //  搜索
   // ====================================================================
-  let searchTimer;
   searchInput.addEventListener("input", e => {
-    clearTimeout(searchTimer);
-    const v = e.target.value;
-    searchClear.hidden = !v;
-    searchTimer = setTimeout(() => {
-      state.keyword = v;
-      if (state.engine === "local") renderContent();
-    }, 100);
+    searchClear.hidden = !searchInput.value;
+    if (!e.isComposing && state.engine === "local") renderContent();
   });
+  searchInput.addEventListener("compositionend", renderContent);
 
-  searchClear.addEventListener("click", () => {
+  function clearSearch() {
     searchInput.value = "";
+    renderContent();
     searchInput.focus();
-    state.keyword = "";
-    searchClear.hidden = true;
+  }
+  searchClear.addEventListener("click", clearSearch);
+  favoritesOnly.addEventListener("click", () => {
+    state.onlyFavorites = !state.onlyFavorites;
     renderContent();
   });
-
+  document.getElementById("resetFilters").addEventListener("click", () => {
+    state.onlyFavorites = false;
+    clearSearch();
+  });
+  document.getElementById("emptySearchExt").addEventListener("click", () => {
+    window.open(engineUrl("google", searchInput.value.trim()), "_blank", "noopener");
+  });
   searchInput.addEventListener("keydown", e => {
-    if (e.key === "Enter") {
-      const q = searchInput.value.trim();
-      if (!q) return;
-      // 站内引擎：如只有 1 条结果，回车直接打开它
-      if (state.engine === "local") {
-        const matches = window.CATEGORIES
-          .flatMap(c => c.sites)
-          .filter(s => s.name.toLowerCase().includes(q.toLowerCase())
-                    || (s.desc || "").toLowerCase().includes(q.toLowerCase()));
-        if (matches.length === 1) {
-          bumpHit(matches[0].url);
-          window.open(matches[0].url, "_blank", "noopener");
-          return;
-        }
-        // 否则用 Google 兜底
-        const url = engineUrl("google", q);
-        if (url) window.open(url, "_blank", "noopener");
-      } else {
-        const url = engineUrl(state.engine, q);
-        if (url) window.open(url, "_blank", "noopener");
-      }
+    if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+    const q = searchInput.value.trim();
+    if (!q) return;
+    if (state.engine === "local") {
+      if (!matches.length) return;
+      bumpHit(matches[0].url);
+      window.open(matches[0].url, "_blank", "noopener");
+    } else {
+      window.open(engineUrl(state.engine, q), "_blank", "noopener");
     }
   });
 
-  // 引擎 chip 切换
+  const tip = document.getElementById("searchTip");
+  const localTip = [...tip.childNodes];
+  const localPlaceholder = searchInput.placeholder;
   enginesEl.addEventListener("click", e => {
     const btn = e.target.closest(".engine-btn");
     if (!btn) return;
-    enginesEl.querySelectorAll(".engine-btn").forEach(b => b.classList.remove("active"));
-    btn.classList.add("active");
+    enginesEl.querySelectorAll(".engine-btn").forEach(b => {
+      b.classList.toggle("active", b === btn);
+      b.setAttribute("aria-pressed", String(b === btn));
+    });
     state.engine = btn.dataset.engine;
-    if (state.engine === "local") {
-      state.keyword = searchInput.value;
-    } else {
-      state.keyword = "";
-    }
+    const local = state.engine === "local";
+    searchInput.placeholder = local ? localPlaceholder : "使用 " + btn.title + " 搜索…";
+    if (local) tip.replaceChildren(...localTip);
+    else tip.textContent = "按回车使用 " + btn.title + " 搜索";
     renderContent();
     searchInput.focus();
   });
@@ -426,63 +461,50 @@
   // ====================================================================
   //  排序 chip
   // ====================================================================
-  // 给 toolbar 加常用 chip
-  (function injectSortChips() {
-    const right = document.querySelector(".toolbar-right");
-    if (!right) return;
-    if (!right.querySelector('[data-sort="popular"]')) {
-      const popular = document.createElement("button");
-      popular.className = "chip";
-      popular.dataset.sort = "popular";
-      popular.textContent = "🔥 常用";
-      right.insertBefore(popular, right.firstChild);
-    }
-  })();
-
-  document.querySelectorAll(".chip[data-sort]").forEach(btn => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".chip[data-sort]").forEach(b => b.classList.remove("active"));
-      btn.classList.add("active");
-      state.sort = btn.dataset.sort;
-      renderContent();
+  let collator;
+  const sortButtons = document.querySelectorAll("[data-sort]");
+  function sortCards(sort) {
+    if (sort === "name") collator ??= new Intl.Collator("zh", { numeric: true });
+    sortButtons.forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.sort === sort);
+      btn.setAttribute("aria-pressed", String(btn.dataset.sort === sort));
     });
-  });
-
-  // ====================================================================
-  //  侧边栏 + 滚动联动
-  // ====================================================================
-  toggleBtn?.addEventListener("click", openSidebar);
-  sidebarMask?.addEventListener("click", closeSidebar);
-  function openSidebar() {
-    sidebar.classList.add("open");
-    sidebarMask.classList.add("show");
+    const hits = sort === "popular" ? getHits() : {};
+    for (const { entries, grid } of groups) {
+      entries.sort((a, b) => {
+        if (sort === "name") return collator.compare(a.site.name, b.site.name) || a.index - b.index;
+        if (sort === "popular") return (hits[b.site.url] || 0) - (hits[a.site.url] || 0) || a.index - b.index;
+        return a.index - b.index;
+      });
+      grid.replaceChildren(...entries.map(e => e.card));
+    }
+    renderContent();
   }
+  sortButtons.forEach(btn => btn.addEventListener("click", () => {
+    sortCards(btn.dataset.sort);
+    try { localStorage.setItem("azusa.sort", JSON.stringify(btn.dataset.sort)); }
+    catch { /* 本页排序仍有效 */ }
+  }));
+
+  toggleBtn.addEventListener("click", () => {
+    if (sidebar.classList.contains("open")) closeSidebar();
+    else {
+      sidebar.classList.add("open");
+      sidebarMask.classList.add("show");
+      toggleBtn.setAttribute("aria-expanded", "true");
+    }
+  });
+  sidebarMask.addEventListener("click", closeSidebar);
+  sidebar.querySelector(".corner-about").addEventListener("click", closeSidebar);
   function closeSidebar() {
     sidebar.classList.remove("open");
     sidebarMask.classList.remove("show");
+    toggleBtn.setAttribute("aria-expanded", "false");
   }
-
-  let scrollTimer;
-  window.addEventListener("scroll", () => {
-    backTop.classList.toggle("show", window.scrollY > 300);
-    clearTimeout(scrollTimer);
-    scrollTimer = setTimeout(() => {
-      const y = window.scrollY + 80;
-      let current = window.CATEGORIES[0]?.id;
-      for (const cat of window.CATEGORIES) {
-        const el = document.getElementById("cat-" + cat.id);
-        if (el && el.offsetTop <= y) current = cat.id;
-      }
-      if (current && current !== state.activeCat) {
-        state.activeCat = current;
-        navEl.querySelectorAll(".nav-item").forEach(n =>
-          n.classList.toggle("active", n.dataset.cat === current));
-        // 不要每次滚动都改 hash，避免抖动 / 历史记录爆炸
-      }
-    }, 80);
-  }, { passive: true });
-
-  backTop.addEventListener("click", () => window.scrollTo({ top: 0, behavior: "smooth" }));
+  window.addEventListener("scroll", scheduleNavUpdate, { passive: true });
+  window.addEventListener("resize", scheduleNavUpdate);
+  window.addEventListener("hashchange", restoreFromHash);
+  backTop.addEventListener("click", () => window.scrollTo({ top: 0, behavior: reduceMotion.matches ? "instant" : "smooth" }));
 
   // ====================================================================
   //  右键菜单
@@ -498,11 +520,12 @@
       if (!btn || !ctxTarget) return;
       const act = btn.dataset.act;
       const t = ctxTarget;
+      if (act === "open" || act === "open-self") bumpHit(t.url);
       if (act === "open")        window.open(t.url, "_blank", "noopener");
       else if (act === "open-self") location.href = t.url;
       else if (act === "copy")   copyText(t.url, "已复制链接");
       else if (act === "copy-name") copyText(t.name, "已复制名称");
-      else if (act === "edit")   location.href = "admin.html#edit-" + encodeURIComponent(t.cat);
+      else if (act === "edit")   location.href = "admin.html#edit-" + encodeURIComponent(t.cat) + "/" + encodeURIComponent(t.url);
       hideContextMenu();
     });
   }
@@ -529,14 +552,18 @@
   let gPressed = 0;
   function initShortcuts() {
     document.addEventListener("keydown", e => {
+      if (e.isComposing) return;
+      if (e.key === "Escape" && sidebar.classList.contains("open")) {
+        closeSidebar();
+        toggleBtn.focus();
+        return;
+      }
+      if (!helpModal.hidden && e.key !== "Escape" && e.key !== "?") return;
       // 输入框中只处理少量
       const inInput = ["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName);
       if (inInput) {
         if (e.key === "Escape" && document.activeElement === searchInput) {
-          searchInput.value = "";
-          state.keyword = "";
-          searchClear.hidden = true;
-          renderContent();
+          clearSearch();
           searchInput.blur();
         }
         return;
@@ -571,7 +598,7 @@
           break;
         case "t":
           if (Date.now() - gPressed < 800) {
-            window.scrollTo({ top: 0, behavior: "smooth" });
+            window.scrollTo({ top: 0, behavior: reduceMotion.matches ? "instant" : "smooth" });
             gPressed = 0;
           }
           break;
@@ -594,14 +621,15 @@
   //  主题
   // ====================================================================
   function initTheme() {
-    const saved = localStorage.getItem("theme");
+    let saved;
+    try { saved = localStorage.getItem("theme"); } catch {}
     const prefer = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
     document.documentElement.setAttribute("data-theme", saved || prefer);
   }
   function toggleTheme() {
     const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", cur);
-    localStorage.setItem("theme", cur);
+    try { localStorage.setItem("theme", cur); } catch {}
     toast(cur === "dark" ? "🌙 已切换到深色模式" : "☀️ 已切换到浅色模式");
   }
 
@@ -631,6 +659,7 @@
     if (!toastEl) {
       toastEl = document.createElement("div");
       toastEl.className = "app-toast";
+      toastEl.setAttribute("role", "status");
       document.body.appendChild(toastEl);
     }
     toastEl.textContent = msg;
@@ -656,7 +685,7 @@
     ta.style.opacity = "0";
     document.body.appendChild(ta);
     ta.select();
-    try { document.execCommand("copy"); toast(msg || "已复制"); }
+    try { toast(document.execCommand("copy") ? (msg || "已复制") : "复制失败"); }
     catch { toast("复制失败"); }
     document.body.removeChild(ta);
   }
@@ -693,13 +722,14 @@
   // ====================================================================
   let petalsRuntime = null;
 
-  function initPetals() {
-    if (cfg.petals === false) return;
+  function initPetals(manual = false) {
+    if (cfg.enableAnimations === false || (!manual && cfg.petals === false)) return;
     const canvas = document.getElementById("petalsCanvas");
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
+    if (!ctx) return;
     let W = 0, H = 0;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
     function resize() {
       W = canvas.width  = innerWidth  * dpr;
@@ -719,7 +749,7 @@
     ];
 
     class Petal {
-      constructor(burst = false) { this.reset(burst); }
+      constructor(burst = false) { this.burst = burst; this.reset(burst); }
       reset(burst) {
         this.x = Math.random() * W;
         this.y = burst
@@ -735,14 +765,18 @@
         this.rotSpeed = (Math.random() - 0.5) * 0.04;
         this.color = COLORS[Math.floor(Math.random() * COLORS.length)];
       }
-      update() {
-        this.swayPhase += this.swaySpeed;
-        this.x += this.speedX + Math.sin(this.swayPhase) * this.swayAmp;
-        this.y += this.speedY;
-        this.angle += this.rotSpeed;
-        if (this.y > H + 30 * dpr) this.reset(false);
+      update(step) {
+        this.swayPhase += this.swaySpeed * step;
+        this.x += (this.speedX + Math.sin(this.swayPhase) * this.swayAmp) * step;
+        this.y += this.speedY * step;
+        this.angle += this.rotSpeed * step;
+        if (this.y > H + 30 * dpr) {
+          if (this.burst) return false;
+          this.reset(false);
+        }
         if (this.x < -40 * dpr)  this.x = W + 20 * dpr;
         if (this.x > W + 40 * dpr) this.x = -20 * dpr;
+        return true;
       }
       draw() {
         ctx.save();
@@ -765,37 +799,64 @@
       }
     }
 
-    const baseCount = Math.floor((innerWidth * innerHeight) / 38000);
-    const petals = Array.from({ length: Math.min(baseCount, 30) }, () => new Petal());
-
-    let raf;
-    function loop() {
-      ctx.clearRect(0, 0, W, H);
-      for (const p of petals) { p.update(); p.draw(); }
-      raf = requestAnimationFrame(loop);
+    const base = cfg.petals === false ? 0 : Math.min(30, Math.floor(innerWidth * innerHeight / 38000));
+    const petals = Array.from({ length: base }, () => new Petal());
+    let raf, last = 0;
+    function loop(now) {
+      const elapsed = now - last;
+      if (elapsed >= 1000 / 30 - 1) {
+        last = now;
+        ctx.clearRect(0, 0, W, H);
+        for (let i = petals.length - 1; i >= 0; i--) {
+          const p = petals[i];
+          if (!p.update(Math.min(elapsed, 100) * 0.06)) petals.splice(i, 1);
+          else if (p.y >= -p.size) p.draw();
+        }
+      }
+      if (petals.length) raf = requestAnimationFrame(loop);
     }
-    loop();
-
-    document.addEventListener("visibilitychange", () => {
-      if (document.hidden) cancelAnimationFrame(raf);
-      else loop();
-    });
-
+    function resume() {
+      cancelAnimationFrame(raf);
+      if (reduceMotion.matches) ctx.clearRect(0, 0, W, H);
+      else if (!document.hidden && petals.length) raf = requestAnimationFrame(loop);
+    }
+    document.addEventListener("visibilitychange", resume);
+    reduceMotion.addEventListener("change", resume);
+    resume();
     petalsRuntime = {
-      addBurst(n = 30) {
-        for (let i = 0; i < n; i++) petals.push(new Petal(true));
-        while (petals.length > 80) petals.shift();
+      addBurst() {
+        const count = Math.min(40, 80 - petals.length);
+        for (let i = 0; i < count; i++) petals.push(new Petal(true));
+        resume();
       }
     };
   }
 
   function petalBurst() {
-    if (petalsRuntime) {
-      petalsRuntime.addBurst(40);
-    } else {
-      cfg.petals = true;
-      initPetals();
-      setTimeout(() => petalsRuntime?.addBurst(40), 50);
-    }
+    if (reduceMotion.matches || cfg.enableAnimations === false) return toast("当前已关闭动画");
+    if (!petalsRuntime) initPetals(true);
+    petalsRuntime?.addBurst();
   }
+
+  // ---------- 初始化（所有状态和事件引用都已就绪） ----------
+  applyVisualConfig();
+  if (cfg.title) {
+    heroTitle.textContent = cfg.title;
+    document.title = cfg.title + " — 网址导航";
+  }
+  if (heroSubtitle && cfg.subtitle) heroSubtitle.textContent = cfg.subtitle;
+  initTheme();
+  const groups = buildCatalog();
+  const sort = catalog.read("azusa.sort", "default");
+  if (sort === "popular" || sort === "name") sortCards(sort);
+  else renderContent();
+  renderUptime();
+  renderHeroButtons();
+  initWallpaper();
+  initClockGreeting();
+  initPetals();
+  initContextMenu();
+  initShortcuts();
+  restoreFromHash();
+
 })();

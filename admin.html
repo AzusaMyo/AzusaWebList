@@ -4,9 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AzusaWebList · 后台管理</title>
-  <link rel="stylesheet" href="assets/style.css" />
-  <link rel="stylesheet" href="assets/admin.css" />
+  <link rel="stylesheet" href="assets/style.css?v=3" />
+  <link rel="stylesheet" href="assets/admin.css?v=3" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>🌸</text></svg>" />
+  <script defer src="assets/data.js?v=3"></script>
+  <script defer src="assets/catalog.js?v=3"></script>
+  <script defer src="assets/admin.js?v=3"></script>
 </head>
 <body data-theme="light">
 
@@ -15,7 +18,7 @@
     <div class="login-box">
       <div class="login-logo">🌸</div>
       <h2>AzusaWebList · 后台</h2>
-      <p class="login-tip">请输入访问密码</p>
+      <p class="login-tip">请输入本机编辑密码</p>
       <input id="loginPwd" type="password" placeholder="Password" autofocus />
       <button id="loginBtn">登录</button>
     </div>
@@ -42,7 +45,7 @@
         <button class="btn ghost" id="undoBtn" title="撤销 (Ctrl+Z)" disabled>↶</button>
         <button class="btn ghost" id="redoBtn" title="重做 (Ctrl+Shift+Z)" disabled>↷</button>
         <a class="btn ghost" href="index.html">← 返回前台</a>
-        <button class="btn primary" id="saveBtn">💾 保存 <kbd style="margin-left:4px;font-size:10px;">⌘S</kbd></button>
+        <button class="btn primary" id="saveBtn"><span id="saveLabel">💾 保存到本机</span> <kbd style="margin-left:4px;font-size:10px;">⌘S</kbd></button>
         <button class="btn ghost" id="logoutBtn">退出</button>
       </div>
     </header>
@@ -52,10 +55,10 @@
       <div class="page-head">
         <div>
           <h2>分类与网站</h2>
-          <p class="muted">拖拽 ⋮⋮ 调整顺序 · 点卡片编辑 · 修改后记得点保存</p>
+          <p class="muted">拖拽排序，点卡片编辑。默认保存到当前浏览器，可在站点设置中配置 GitHub 同步。</p>
         </div>
         <div style="display:flex; gap:8px;">
-          <button class="btn ghost" id="hardResetBtn" title="清空 localStorage 并恢复默认数据">🔄 恢复默认</button>
+          <button class="btn ghost" id="hardResetBtn" title="清除本机分类与站点设置">🔄 恢复默认</button>
           <button class="btn primary" id="addCatBtn">＋ 新建分类</button>
         </div>
       </div>
@@ -78,8 +81,8 @@
           <input id="cfgStartDate" type="date" />
         </label>
         <hr/>
-        <label>后台访问密码
-          <input id="cfgPwd" type="text" placeholder="留空表示不修改" />
+        <label>本机编辑密码
+          <input id="cfgPwd" type="password" autocomplete="new-password" placeholder="留空表示不修改" />
         </label>
         <p class="muted small">⚠ 这是纯前端密码，仅做轻度访问限制，不要存放敏感数据。</p>
       </div>
@@ -101,7 +104,7 @@
         <div style="display:flex; gap:18px; flex-wrap:wrap; margin-top:6px;">
           <label class="checkbox"><input id="cfgClock" type="checkbox" /> 显示时钟</label>
           <label class="checkbox"><input id="cfgGreeting" type="checkbox" /> 显示问候语</label>
-          <label class="checkbox"><input id="cfgAnim" type="checkbox" /> 启用滚动动画</label>
+          <label class="checkbox"><input id="cfgAnim" type="checkbox" /> 启用动画</label>
           <label class="checkbox"><input id="cfgGlass" type="checkbox" /> 毛玻璃效果</label>
           <label class="checkbox"><input id="cfgPetals" type="checkbox" /> 🌸 樱花飘落</label>
         </div>
@@ -141,10 +144,10 @@
       </div>
 
       <div class="form-card">
-        <h3>☁ GitHub 同步（用于在 Vercel 上持久化）</h3>
+        <h3>☁ GitHub 同步</h3>
         <p class="muted">
-          配置后可一键 commit & push <code>assets/data.js</code> 到 GitHub。Vercel 会自动重新部署。
-          <br/>Token 只保存在<strong>你本机浏览器的 localStorage</strong>，不会传给别人。
+          配置后可一键 commit & push <code>assets/data.js</code> 到 GitHub。如果 Cloudflare 已连接该分支，提交后可在控制台查看部署状态。
+          <br/>保存配置后，Token 仅保留在当前标签页会话，退出后需重新填写。旧版保存在本机的 Token 请重新保存或清除。
         </p>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
           <label>Owner（用户名 / 组织）
@@ -180,8 +183,7 @@
             1. 打开 <a href="https://github.com/settings/personal-access-tokens/new" target="_blank">github.com/settings/personal-access-tokens/new</a>（细粒度 Token，更安全）<br/>
             2. Repository access → Only select repositories → 选你这个仓库<br/>
             3. Permissions → Repository permissions → <strong>Contents: Read and write</strong><br/>
-            4. 生成后把 Token 粘到上面，点「保存配置」<br/>
-            <em>或者使用 classic token，权限选 <code>repo</code> 即可</em>
+            4. 生成后把 Token 粘到上面，点「保存配置」
           </div>
         </details>
       </div>
@@ -205,7 +207,7 @@
 
       <div class="form-card">
         <h3>📥 导入</h3>
-        <p class="muted">粘贴之前导出的 JSON，或直接粘贴 <code>window.CATEGORIES = [...]</code> 这种 data.js 内容。</p>
+        <p class="muted">粘贴 JSON 或本后台导出的 data.js。仅解析 JSON 数据，导入后可撤销。</p>
         <textarea id="importInput" rows="10" placeholder='[{ "id": "rec", "name": "推荐", "icon": "💡", "sites": [...] }]'></textarea>
         <div class="row">
           <button class="btn primary" id="importBtn">导入</button>
@@ -214,7 +216,7 @@
       </div>
     </section>
 
-    <div class="toast" id="toast"></div>
+    <div class="toast" id="toast" role="status"></div>
   </div>
 
   <!-- 编辑分类 / 网站的弹窗 -->
@@ -232,7 +234,5 @@
     </div>
   </div>
 
-  <script src="assets/data.js"></script>
-  <script src="assets/admin.js"></script>
 </body>
 </html>

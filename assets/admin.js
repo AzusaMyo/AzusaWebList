@@ -5,25 +5,56 @@
   // ------------------ 登录 ------------------
   const PWD_KEY = "azusa.admin.pwd";
   const SESSION_KEY = "azusa.admin.session";
-  const DEFAULT_PWD = "Jyt123456.";
-
   const loginMask = document.getElementById("loginMask");
   const loginPwd  = document.getElementById("loginPwd");
   const loginBtn  = document.getElementById("loginBtn");
   const adminWrap = document.getElementById("adminWrap");
 
-  function getPwd() { return localStorage.getItem(PWD_KEY) || DEFAULT_PWD; }
+  const loginTip = document.querySelector(".login-tip");
+  const LOCK_KEY = "azusa.admin.lock";
+  function hasPassword() {
+    return !!(localStorage.getItem(LOCK_KEY) || localStorage.getItem(PWD_KEY));
+  }
 
-  function tryLogin() {
-    if (loginPwd.value === getPwd()) {
-      sessionStorage.setItem(SESSION_KEY, "1");
-      showAdmin();
-    } else {
-      loginPwd.style.borderColor = "#ef476f";
+  // 仅用于本机防误操作，不能替代服务端认证。
+  async function derive(value, salt) {
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(value), "PBKDF2", false, ["deriveBits"]);
+    const bits = await crypto.subtle.deriveBits({
+      name: "PBKDF2", hash: "SHA-256", salt: new Uint8Array(salt), iterations: 600000
+    }, key, 256);
+    return btoa(String.fromCharCode(...new Uint8Array(bits)));
+  }
+
+  async function setPassword(value) {
+    const salt = [...crypto.getRandomValues(new Uint8Array(16))];
+    const hash = await derive(value, salt);
+    localStorage.setItem(LOCK_KEY, JSON.stringify({ salt, hash }));
+    localStorage.removeItem(PWD_KEY);
+  }
+
+  async function tryLogin() {
+    if (loginBtn.disabled) return;
+    const value = loginPwd.value.trim();
+    if (!value) return loginPwd.focus();
+    loginBtn.disabled = true;
+    try {
+      const lock = JSON.parse(localStorage.getItem(LOCK_KEY));
+      const legacy = localStorage.getItem(PWD_KEY);
+      if (lock ? await derive(value, lock.salt) !== lock.hash : legacy && value !== legacy) {
+        loginPwd.value = "";
+        loginPwd.placeholder = "密码错误";
+        return loginPwd.focus();
+      }
+      if (!lock) await setPassword(value);
       loginPwd.value = "";
-      loginPwd.placeholder = "密码错误";
-      loginPwd.focus();
+      sessionStorage.setItem(SESSION_KEY, "1");
+    } catch {
+      loginTip.textContent = "请使用 HTTPS 或 localhost 打开，并允许本地存储";
+      return;
+    } finally {
+      loginBtn.disabled = false;
     }
+    showAdmin();
   }
   function showAdmin() {
     loginMask.style.display = "none";
@@ -36,74 +67,60 @@
 
   document.getElementById("logoutBtn").addEventListener("click", () => {
     sessionStorage.removeItem(SESSION_KEY);
+    sessionStorage.removeItem(GH_TOKEN_KEY);
     location.reload();
   });
 
   // ------------------ 数据 ------------------
-  // 若 localStorage 里的数据是空的（损坏 / 误存），回退到默认
-  if (!Array.isArray(window.CATEGORIES) || window.CATEGORIES.length === 0) {
-    window.CATEGORIES = JSON.parse(JSON.stringify(window.DEFAULT_CATEGORIES || []));
-    localStorage.removeItem("azusa.categories");
-  }
-
   // 深拷贝当前数据用于编辑
   let cats   = JSON.parse(JSON.stringify(window.CATEGORIES || []));
   let config = JSON.parse(JSON.stringify(window.SITE_CONFIG || {}));
   let dirty  = false;
 
-  function markDirty() {
-    dirty = true;
-    pushUndoSnapshot();
-    document.getElementById("dirtyDot")?.removeAttribute("hidden");
-    document.title = "● AzusaWebList · 后台";
-  }
-  function clearDirty() {
-    dirty = false;
-    document.getElementById("dirtyDot")?.setAttribute("hidden", "");
-    document.title = "AzusaWebList · 后台";
-  }
-
-  // ---------- 撤销 / 重做 ----------
+  // 保留上一次编辑结果。markDirty 在修改后调用，撤销应回到修改前。
   const undoStack = [];
   const redoStack = [];
-  let undoLockUntil = 0;
-  function snapshot() {
-    return {
-      cats:   JSON.parse(JSON.stringify(cats)),
-      config: JSON.parse(JSON.stringify(config)),
-    };
-  }
-  function pushUndoSnapshot() {
-    if (Date.now() < undoLockUntil) return;
-    undoLockUntil = Date.now() + 200;
-    undoStack.push(snapshot());
-    if (undoStack.length > 50) undoStack.shift();
-    redoStack.length = 0;
+  function snapshot() { return JSON.stringify({ cats, config }); }
+  let current = snapshot();
+  let saved = current;
+  let lastField = null;
+  let lastTime = 0;
+  function updateDirty() {
+    dirty = current !== saved || !!document.getElementById("cfgPwd").value;
+    document.getElementById("dirtyDot").hidden = !dirty;
+    document.title = (dirty ? "● " : "") + "AzusaWebList · 后台";
     refreshUndoBtns();
   }
-  function applySnapshot(snap) {
-    cats = JSON.parse(JSON.stringify(snap.cats));
-    config = JSON.parse(JSON.stringify(snap.config));
+
+  function markDirty(field = null) {
+    const next = snapshot();
+    if (next === current) return;
+    const now = Date.now();
+    if (!field || lastField !== field || now - lastTime > 500) {
+      undoStack.push(current);
+      if (undoStack.length > 50) undoStack.shift();
+    }
+    lastField = field;
+    lastTime = now;
+    current = next;
+    redoStack.length = 0;
+    updateDirty();
+  }
+
+  function restore(from, to, message) {
+    if (!from.length) return;
+    to.push(current);
+    current = from.pop();
+    lastField = null;
+    ({ cats, config } = JSON.parse(current));
     renderCategories();
     renderSettings();
     renderExportPreview();
+    updateDirty();
+    toast(message);
   }
-  function undo() {
-    if (undoStack.length === 0) return;
-    redoStack.push(snapshot());
-    const last = undoStack.pop();
-    applySnapshot(last);
-    refreshUndoBtns();
-    toast("已撤销");
-  }
-  function redo() {
-    if (redoStack.length === 0) return;
-    undoStack.push(snapshot());
-    const next = redoStack.pop();
-    applySnapshot(next);
-    refreshUndoBtns();
-    toast("已重做");
-  }
+  function undo() { restore(undoStack, redoStack, "已撤销"); }
+  function redo() { restore(redoStack, undoStack, "已重做"); }
   function refreshUndoBtns() {
     const u = document.getElementById("undoBtn");
     const r = document.getElementById("redoBtn");
@@ -127,6 +144,19 @@
     bindGlobalActions();
     initAdminSearch();
     initAdminShortcuts();
+    fillGhForm();
+    document.getElementById("cfgPwd").addEventListener("input", updateDirty);
+    if (location.hash.startsWith("#edit-")) {
+      let parts;
+      try { parts = location.hash.slice(6).split("/").map(decodeURIComponent); }
+      catch { return; }
+      const [id, url] = parts;
+      const ci = cats.findIndex(c => c.id === id);
+      const si = cats[ci]?.sites.findIndex(site => site.url === url);
+      if (si >= 0) editSite(ci, si);
+      else if (ci >= 0) editCategory(ci);
+      history.replaceState(null, "", location.pathname + location.search);
+    }
   }
 
   function bindTabs() {
@@ -177,7 +207,7 @@
     const iconHtml = isImg
       ? `<img src="${escapeAttr(s.icon)}" alt="">`
       : `<span>${escapeHtml(s.icon || "🌐")}</span>`;
-    const bg = isImg ? "transparent" : (s.color || "#3a86ff");
+    const bg = isImg ? "transparent" : pickColor(s.color);
     return `
       <div class="site-mini" data-action="edit-site" data-cat="${ci}" data-idx="${si}" draggable="true">
         <div class="mini-icon" style="background:${bg}">${iconHtml}</div>
@@ -219,7 +249,7 @@
       const name = document.getElementById("m-name").value.trim();
       const icon = document.getElementById("m-icon").value.trim() || "📁";
       if (!id || !name) { toast("ID 和名称必填", "error"); return false; }
-      if (isNew && cats.some(x => x.id === id)) { toast("ID 已存在", "error"); return false; }
+      if (cats.some((x, i) => i !== idx && x.id === id)) { toast("ID 已存在", "error"); return false; }
       if (isNew) cats.push({ id, name, icon, sites: [] });
       else { c.id = id; c.name = name; c.icon = icon; }
       markDirty();
@@ -243,7 +273,7 @@
 
     openModal(isNew ? "新建网站" : "编辑网站", `
       <div class="preview">
-        <div class="preview-icon" id="prev-icon" style="background:${escapeAttr(s.color || "#3a86ff")}">
+        <div class="preview-icon" id="prev-icon" style="background:${pickColor(s.color)}">
           ${/^https?:\/\//.test(s.icon) ? `<img src="${escapeAttr(s.icon)}">` : escapeHtml(s.icon || "🌐")}
         </div>
         <div>
@@ -260,7 +290,9 @@
       const name = document.getElementById("m-name").value.trim();
       const url  = document.getElementById("m-url").value.trim();
       if (!name) { toast("名称必填", "error"); return false; }
+      if (url && !catalog.isWebUrl(url)) { toast("请输入完整的 HTTP 或 HTTPS 网址", "error"); return false; }
       const data = {
+        ...s,
         name,
         desc: document.getElementById("m-desc").value.trim(),
         url:  url || "https://www.google.com/search?q=" + encodeURIComponent(name),
@@ -394,7 +426,7 @@
     document.getElementById("cfgTitle").value     = config.title || "";
     document.getElementById("cfgSubtitle").value  = config.subtitle || "";
     document.getElementById("cfgStartDate").value = config.startDate || "";
-    document.getElementById("cfgPwd").value       = "";
+
 
     // 外观
     document.getElementById("cfgThemeColor").value = config.themeColor || "#4f7cff";
@@ -417,8 +449,10 @@
         const el = document.getElementById(id);
         if (!el || el.dataset.bound === "1") return;
         el.dataset.bound = "1";
-        el.addEventListener("input",  markDirty);
-        el.addEventListener("change", markDirty);
+        el.addEventListener("input", () => {
+          readSettings();
+          markDirty(el);
+        });
       });
 
     // 壁纸快捷按钮
@@ -436,6 +470,7 @@
         const ta = document.getElementById("cfgWpList");
         const cur = ta.value.trim();
         ta.value = (cur ? cur + "\n" : "") + samples.join("\n");
+        readSettings();
         markDirty();
       });
     }
@@ -444,6 +479,7 @@
       clearBtn.dataset.bound = "1";
       clearBtn.addEventListener("click", () => {
         document.getElementById("cfgWpList").value = "";
+        readSettings();
         markDirty();
       });
     }
@@ -461,7 +497,6 @@
       });
     }
 
-    fillGhForm();
   }
 
   function renderHeroButtons() {
@@ -494,7 +529,7 @@
         const k = el.dataset.k;
         if (!config.heroButtons[i]) return;
         config.heroButtons[i][k] = el.value;
-        markDirty();
+        markDirty(el);
       });
     });
     list.querySelectorAll("[data-del]").forEach(b => {
@@ -537,29 +572,34 @@
 
   // ------------------ 导出 / 导入 ------------------
   function buildDataJs() {
-    const cfgStr  = JSON.stringify(config, null, 2);
-    const catsStr = JSON.stringify(cats,   null, 2);
-    return `/* AzusaWebList data — generated by admin panel */
-window.SITE_CONFIG = ${cfgStr};
+    return `/* AzusaWebList data */
+window.SITE_CONFIG = ${JSON.stringify(config, null, 2)};
 
-window.CATEGORIES = ${catsStr};
-
-window.CATEGORIES.forEach(cat => {
-  cat.sites.forEach(s => {
-    if (!s.url) s.url = "https://www.google.com/search?q=" + encodeURIComponent(s.name);
-  });
-});
-
-window.DEFAULT_CATEGORIES  = JSON.parse(JSON.stringify(window.CATEGORIES));
-window.DEFAULT_SITE_CONFIG = JSON.parse(JSON.stringify(window.SITE_CONFIG));
-
-try {
-  const savedCats = localStorage.getItem("azusa.categories");
-  const savedCfg  = localStorage.getItem("azusa.config");
-  if (savedCats) window.CATEGORIES  = JSON.parse(savedCats);
-  if (savedCfg)  window.SITE_CONFIG = JSON.parse(savedCfg);
-} catch (e) { /* ignore */ }
+window.CATEGORIES = ${JSON.stringify(cats, null, 2)};
 `;
+  }
+
+  // 只读取 JSON 字面量。旧版后台导出的赋值语句之后还有运行代码，忽略它。
+  function parseImport(text) {
+    if (/^[{\[]/.test(text)) return JSON.parse(text);
+    const categories = text.match(/^\s*window\.CATEGORIES\s*=\s*(\[[\s\S]*?\])\s*(?:;[ \t]*$|(?![\s\S]))/m);
+    const settings = text.match(/^\s*window\.SITE_CONFIG\s*=\s*(\{[\s\S]*?\})\s*(?:;[ \t]*$|(?![\s\S]))/m);
+    if (!categories) throw Error("请使用 JSON 或后台导出的 data.js");
+    return {
+      categories: JSON.parse(categories[1]),
+      config: settings ? JSON.parse(settings[1]) : undefined
+    };
+  }
+
+  function validateData() {
+    try {
+      catalog.validateCategories(cats);
+      catalog.validateConfig(config);
+      return true;
+    } catch (error) {
+      toast(error.message, "error");
+      return false;
+    }
   }
 
   function renderExportPreview() {
@@ -578,28 +618,12 @@ try {
   function bindGlobalActions() {
     document.getElementById("addCatBtn").addEventListener("click", addCategory);
 
-    document.getElementById("hardResetBtn")?.addEventListener("click", () => {
-      if (!confirm("确定恢复为代码默认数据？\n（会清空本浏览器保存的所有修改）")) return;
-      localStorage.removeItem("azusa.categories");
-      localStorage.removeItem("azusa.config");
-      cats   = JSON.parse(JSON.stringify(window.DEFAULT_CATEGORIES));
-      config = JSON.parse(JSON.stringify(window.DEFAULT_SITE_CONFIG));
-      dirty = false;
-      renderCategories();
-      renderSettings();
-      renderExportPreview();
-      toast("已恢复默认", "success");
-    });
-
+    document.getElementById("hardResetBtn").addEventListener("click", resetData);
+    document.getElementById("resetBtn").addEventListener("click", resetData);
     document.getElementById("saveBtn").addEventListener("click", saveAll);
-    document.addEventListener("keydown", e => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "s") {
-        e.preventDefault();
-        saveAll();
-      }
-    });
 
     document.getElementById("exportJsBtn").addEventListener("click", () => {
+      if (!validateData()) return;
       renderExportPreview();
       download("data.js", buildDataJs(), "application/javascript;charset=utf-8");
       toast("已下载 data.js — 替换到 assets/data.js 即可永久生效", "success");
@@ -610,6 +634,7 @@ try {
     });
     document.getElementById("copyJsBtn").addEventListener("click", async () => {
       try {
+        if (!validateData()) return;
         await navigator.clipboard.writeText(buildDataJs());
         toast("已复制到剪贴板", "success");
       } catch (e) { toast("复制失败：" + e.message, "error"); }
@@ -619,21 +644,12 @@ try {
       const text = document.getElementById("importInput").value.trim();
       if (!text) return;
       try {
-        let data;
-        if (text.startsWith("{") || text.startsWith("[")) {
-          data = JSON.parse(text);
-        } else {
-          // 假定是 data.js 内容，提取 CATEGORIES
-          // 用临时沙箱执行
-          const sandbox = {};
-          new Function("window", text)(sandbox);
-          data = { categories: sandbox.CATEGORIES, config: sandbox.SITE_CONFIG };
+        const data = parseImport(text);
+        const newCats = catalog.validateCategories(Array.isArray(data) ? data : data.categories);
+        if (data.config !== undefined) {
+          config = { ...structuredClone(window.DEFAULT_SITE_CONFIG), ...catalog.validateConfig(data.config) };
         }
-        const newCats = Array.isArray(data) ? data : data.categories;
-        const newCfg  = data.config;
-        if (!Array.isArray(newCats)) throw new Error("数据格式不正确");
         cats = newCats;
-        if (newCfg && typeof newCfg === "object") config = newCfg;
         markDirty();
         renderCategories();
         renderSettings();
@@ -644,27 +660,17 @@ try {
       }
     });
 
-    document.getElementById("resetBtn").addEventListener("click", () => {
-      if (!confirm("重置为默认数据并清空 localStorage？")) return;
-      localStorage.removeItem("azusa.categories");
-      localStorage.removeItem("azusa.config");
-      cats   = JSON.parse(JSON.stringify(window.DEFAULT_CATEGORIES));
-      config = JSON.parse(JSON.stringify(window.DEFAULT_SITE_CONFIG));
-      dirty = false;
-      renderCategories();
-      renderSettings();
-      renderExportPreview();
-      toast("已重置", "success");
-    });
-
     // GitHub 同步相关
     document.getElementById("ghSaveCfgBtn")?.addEventListener("click", () => {
-      saveGh(readGhForm());
+      try { saveGh(readGhForm()); }
+      catch { return toast("无法保存 GitHub 配置，请检查浏览器存储", "error"); }
+      fillGhForm();
       toast("✅ GitHub 配置已保存", "success");
     });
     document.getElementById("ghClearBtn")?.addEventListener("click", () => {
       if (!confirm("确定清除 GitHub 配置（包括 Token）？")) return;
       localStorage.removeItem(GH_KEY);
+      sessionStorage.removeItem(GH_TOKEN_KEY);
       fillGhForm();
       toast("已清除");
     });
@@ -676,17 +682,11 @@ try {
     document.getElementById("redoBtn")?.addEventListener("click", redo);
   }
 
-  function saveAll(silent = false) {
+  function readSettings() {
     // 基础
     config.title     = document.getElementById("cfgTitle").value.trim();
     config.subtitle  = document.getElementById("cfgSubtitle").value.trim();
     config.startDate = document.getElementById("cfgStartDate").value;
-    const newPwd = document.getElementById("cfgPwd").value.trim();
-    if (newPwd) {
-      localStorage.setItem(PWD_KEY, newPwd);
-      document.getElementById("cfgPwd").value = "";
-    }
-
     // 外观
     config.themeColor       = document.getElementById("cfgThemeColor").value;
     config.density          = document.getElementById("cfgDensity").value;
@@ -701,24 +701,58 @@ try {
     config.wallpaperInterval = +document.getElementById("cfgWpInterval").value || 0;
     config.wallpapers        = document.getElementById("cfgWpList").value
       .split("\n").map(s => s.trim()).filter(Boolean);
+  }
 
-    // 安全检查：拒绝保存空数据，避免覆盖出空白页
-    if (!Array.isArray(cats) || cats.length === 0) {
-      if (!silent) toast("⚠ 当前数据为空，已阻止保存。请先添加分类或点「恢复默认」", "error");
-      return;
-    }
-
-    localStorage.setItem("azusa.categories", JSON.stringify(cats));
-    localStorage.setItem("azusa.config",     JSON.stringify(config));
-    clearDirty();
-    renderExportPreview();
-    if (!silent) toast("✅ 已保存到本地（前台页面已生效）", "success");
-
-    // 自动推送
+  async function saveAll() {
+    if (!await saveLocal()) return;
     const gh = loadGh();
     if (gh.autoPush && gh.token && gh.owner && gh.repo) {
-      ghPush();
+      ghPush({ automatic: true });
+    } else {
+      toast(gh.autoPush ? "已保存到本地，配置 GitHub 后才能自动推送" : "已保存到本地，刷新首页即可查看", "success");
     }
+  }
+
+  let saving = false;
+  async function saveLocal() {
+    if (saving || !validateData()) return false;
+    saving = true;
+    try {
+      const password = document.getElementById("cfgPwd");
+      if (password.value.trim()) await setPassword(password.value.trim());
+      localStorage.setItem("azusa.categories", JSON.stringify(cats));
+      localStorage.setItem("azusa.config", JSON.stringify(config));
+      password.value = "";
+    } catch {
+      toast("本地存储不可用或空间不足，请导出 JSON 备份", "error");
+      return false;
+    } finally {
+      saving = false;
+    }
+    saved = current;
+    lastField = null;
+    updateDirty();
+    renderExportPreview();
+    return true;
+  }
+
+  function resetData() {
+    if (!confirm("恢复随网站发布的分类和设置？本机的分类和设置将被清除。")) return;
+    try {
+      localStorage.removeItem("azusa.categories");
+      localStorage.removeItem("azusa.config");
+    } catch {
+      return toast("无法清除本地存储", "error");
+    }
+    cats = structuredClone(window.DEFAULT_CATEGORIES);
+    config = structuredClone(window.DEFAULT_SITE_CONFIG);
+    markDirty();
+    saved = current;
+    updateDirty();
+    renderCategories();
+    renderSettings();
+    renderExportPreview();
+    toast("已恢复默认", "success");
   }
 
   // ------------------ 弹窗 ------------------
@@ -774,11 +808,15 @@ try {
   // ====================================================================
   const GH_KEY = "azusa.gh";
 
+  const GH_TOKEN_KEY = "azusa.gh.token";
   function loadGh() {
-    try { return JSON.parse(localStorage.getItem(GH_KEY) || "{}"); }
-    catch { return {}; }
+    const settings = catalog.read(GH_KEY, {}) || {};
+    return { ...settings, token: sessionStorage.getItem(GH_TOKEN_KEY) || settings.token };
   }
-  function saveGh(g) { localStorage.setItem(GH_KEY, JSON.stringify(g)); }
+  function saveGh({ token, ...settings }) {
+    sessionStorage.setItem(GH_TOKEN_KEY, token);
+    localStorage.setItem(GH_KEY, JSON.stringify(settings));
+  }
 
   function fillGhForm() {
     const g = loadGh();
@@ -790,6 +828,8 @@ try {
     document.getElementById("ghMsg").value    = g.msg    || "";
     const ap = document.getElementById("ghAutoPush");
     if (ap) ap.checked = !!g.autoPush;
+    document.getElementById("saveLabel").textContent = g.autoPush && g.token && g.owner && g.repo
+      ? "保存并推送" : "💾 保存到本机";
   }
 
   function readGhForm() {
@@ -844,19 +884,16 @@ try {
       return;
     }
 
-    if (!Array.isArray(cats) || cats.length === 0) {
-      toast("当前数据为空，已阻止推送", "error");
+    const pushBtn = document.getElementById("ghPushBtn");
+    if (pushBtn.disabled) {
+      toast("正在推送上一版，请完成后再推送本次修改");
       return;
     }
+    if (!opts.automatic && !await saveLocal()) return;
 
-    saveAll(/* silent */ true);
-
-    const pushBtn = document.getElementById("ghPushBtn");
-    if (pushBtn) {
-      pushBtn.disabled = true;
-      pushBtn.dataset.oldText = pushBtn.textContent;
-      pushBtn.textContent = "☁ 推送中…";
-    }
+    pushBtn.disabled = true;
+    const label = pushBtn.textContent;
+    pushBtn.textContent = "☁ 推送中…";
 
     try {
       const content = buildDataJs();
@@ -893,17 +930,15 @@ try {
       }
 
       const result = await putRes.json();
-      toast(`☁ 已推送，Vercel 即将重新部署`, "success");
-      if (!opts.silent && result.commit?.html_url) {
+      toast("已提交到 GitHub，请在 Cloudflare 查看部署状态", "success");
+      if (!opts.automatic && result.commit?.html_url) {
         window.open(result.commit.html_url, "_blank", "noopener");
       }
     } catch (e) {
       toast("❌ 推送失败：" + e.message, "error");
     } finally {
-      if (pushBtn) {
-        pushBtn.disabled = false;
-        pushBtn.textContent = pushBtn.dataset.oldText || "☁ 推送到 GitHub";
-      }
+      pushBtn.disabled = false;
+      pushBtn.textContent = label;
     }
   }
 
@@ -935,7 +970,7 @@ try {
         ? `<div class="empty">没有匹配的网站</div>`
         : results.map((r, i) => `
           <div class="res-item" data-i="${i}">
-            <div class="res-icon" style="background:${/^https?:\/\//.test(r.s.icon) ? "transparent" : (r.s.color || "var(--primary)")}">
+            <div class="res-icon" style="background:${/^https?:\/\//.test(r.s.icon) ? "transparent" : pickColor(r.s.color)}">
               ${/^https?:\/\//.test(r.s.icon) ? `<img src="${escapeAttr(r.s.icon)}">` : escapeHtml(r.s.icon || "🌐")}
             </div>
             <div class="res-name">${escapeHtml(r.s.name)} <span class="res-meta">— ${escapeHtml(r.cat.name)}</span></div>
@@ -991,6 +1026,7 @@ try {
     input.addEventListener("keydown", e => {
       if (!dropdown) return;
       const items = dropdown.querySelectorAll(".res-item");
+      if (!items.length && e.key !== "Escape") return;
       if (e.key === "ArrowDown") {
         e.preventDefault();
         focusIdx = (focusIdx + 1) % items.length;
@@ -1057,5 +1093,13 @@ try {
   }
 
   // ------------------ 自动登录（必须放最后，确保所有变量已初始化） ------------------
-  if (sessionStorage.getItem(SESSION_KEY) === "1") showAdmin();
+  try {
+    if (!hasPassword()) {
+      loginTip.textContent = "首次使用请设置本机编辑密码。仅对当前浏览器有效，请勿复用其他密码。";
+      loginBtn.textContent = "设置并进入";
+      loginPwd.placeholder = "设置本机密码";
+    } else if (sessionStorage.getItem(SESSION_KEY) === "1") showAdmin();
+  } catch {
+    loginTip.textContent = "本机编辑需要浏览器允许本地存储";
+  }
 })();

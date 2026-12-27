@@ -5,14 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AzusaWebList — 网址导航</title>
   <meta name="description" content="一个简洁优雅的网址导航 / 个人收藏夹。" />
-  <link rel="stylesheet" href="assets/style.css" />
+  <link rel="stylesheet" href="assets/style.css?v=3" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>🌸</text></svg>" />
+  <script defer src="assets/data.js?v=3"></script>
+  <script defer src="assets/catalog.js?v=3"></script>
+  <script defer src="assets/app.js?v=3"></script>
 </head>
 <body>
   <!-- 全局背景层 -->
-  <div class="page-bg" id="pageBg"></div>
+  <div class="page-bg fallback" id="pageBg"></div>
   <div class="page-bg-mask"></div>
-  <canvas class="petals-canvas" id="petalsCanvas"></canvas>
+  <canvas class="petals-canvas" id="petalsCanvas" aria-hidden="true"></canvas>
 
   <!-- Sidebar -->
   <aside class="sidebar" id="sidebar">
@@ -20,7 +23,7 @@
       <span class="brand-logo">🌸</span>
       <span class="brand-name">AzusaWebList</span>
     </div>
-    <nav class="nav" id="nav"></nav>
+    <nav class="nav" id="nav" aria-label="网站分类"></nav>
     <div class="sidebar-footer">
       <div class="corner-nav" aria-label="站点信息">
         <div class="corner-brand">
@@ -38,7 +41,7 @@
     </div>
   </aside>
 
-  <button class="sidebar-toggle" id="sidebarToggle" aria-label="切换侧边栏">☰</button>
+  <button class="sidebar-toggle" id="sidebarToggle" aria-label="切换侧边栏" aria-controls="sidebar" aria-expanded="false">☰</button>
 
   <!-- Main -->
   <main class="main">
@@ -54,33 +57,42 @@
         <p class="hero-subtitle" id="heroSubtitle"></p>
         <div class="search-wrap">
           <div class="engines" id="engines">
-            <button class="engine-btn active" data-engine="local" title="站内搜索">📚</button>
-            <button class="engine-btn" data-engine="google" title="Google">🌐</button>
-            <button class="engine-btn" data-engine="bing" title="Bing">Ⓑ</button>
-            <button class="engine-btn" data-engine="baidu" title="百度">百</button>
-            <button class="engine-btn" data-engine="ddg" title="DuckDuckGo">🦆</button>
+            <button class="engine-btn active" data-engine="local" title="站内搜索" aria-label="站内搜索" aria-pressed="true">📚</button>
+            <button class="engine-btn" data-engine="google" title="Google" aria-label="Google" aria-pressed="false">🌐</button>
+            <button class="engine-btn" data-engine="bing" title="Bing" aria-label="Bing" aria-pressed="false">Ⓑ</button>
+            <button class="engine-btn" data-engine="baidu" title="百度" aria-label="百度" aria-pressed="false">百</button>
+            <button class="engine-btn" data-engine="ddg" title="DuckDuckGo" aria-label="DuckDuckGo" aria-pressed="false">🦆</button>
           </div>
-          <input id="searchInput" type="text" placeholder="搜索网站、关键词、分类…" autocomplete="off" />
-          <button class="search-clear" id="searchClear" title="清除" hidden>✕</button>
+          <input id="searchInput" type="text" aria-label="搜索" placeholder="搜索名称、网址、分类…" enterkeyhint="search" autocomplete="off" />
+          <button class="search-clear" id="searchClear" aria-label="清空搜索" title="清除" hidden>✕</button>
           <kbd class="kbd">/</kbd>
         </div>
-        <div class="hero-tip">⌨️ <kbd>/</kbd> 搜索 · <kbd>?</kbd> 快捷键 · 回车直达</div>
+        <div class="hero-tip" id="searchTip">⌨️ <kbd>/</kbd> 搜索 · <kbd>?</kbd> 快捷键 · 回车打开首个结果</div>
         <div class="hero-tags" id="heroTags"></div>
       </div>
-      <button class="wp-shuffle" id="wpShuffle" title="换张壁纸">🔀</button>
+      <button class="wp-shuffle" id="wpShuffle" aria-label="换张壁纸" title="换张壁纸">🔀</button>
     </section>
 
     <!-- Toolbar -->
     <div class="toolbar">
-      <div class="toolbar-left" id="resultInfo"></div>
+      <div class="toolbar-left" id="resultInfo" role="status"></div>
       <div class="toolbar-right">
-        <button class="chip active" data-sort="default">默认</button>
-        <button class="chip" data-sort="name">名称</button>
+        <button class="chip" id="favoritesOnly" aria-pressed="false">★ 收藏</button>
+        <button class="chip active" data-sort="default" aria-pressed="true">默认</button>
+        <button class="chip" data-sort="name" aria-pressed="false">名称</button>
+        <button class="chip" data-sort="popular" aria-pressed="false">常用</button>
       </div>
     </div>
 
+    <noscript>请启用 JavaScript 以查看网站列表和使用搜索。</noscript>
     <!-- Categories Container -->
     <section class="content" id="content"></section>
+
+    <div class="empty" id="empty" hidden>
+      <p id="emptyMessage"></p>
+      <button class="chip" id="resetFilters">显示全部</button>
+      <button class="chip" id="emptySearchExt">用 Google 搜索</button>
+    </div>
 
     <!-- Footer -->
     <footer class="footer" id="siteFooter">
@@ -109,12 +121,12 @@
     <div class="help-box">
       <div class="help-head">
         <h3>⌨️ 键盘快捷键</h3>
-        <button class="icon-close" id="helpClose">✕</button>
+        <button class="icon-close" id="helpClose" aria-label="关闭帮助">✕</button>
       </div>
       <div class="help-body">
         <div class="kbd-row"><kbd>/</kbd><span>聚焦搜索框</span></div>
         <div class="kbd-row"><kbd>Esc</kbd><span>清空搜索 / 关闭弹窗</span></div>
-        <div class="kbd-row"><kbd>↵</kbd><span>用当前引擎搜索</span></div>
+        <div class="kbd-row"><kbd>↵</kbd><span>打开首个结果或用所选引擎搜索</span></div>
         <div class="kbd-row"><kbd>?</kbd><span>显示这个帮助</span></div>
         <div class="kbd-row"><kbd>g</kbd> <kbd>t</kbd><span>回到顶部</span></div>
         <div class="kbd-row"><kbd>g</kbd> <kbd>a</kbd><span>打开后台</span></div>
@@ -126,7 +138,5 @@
     </div>
   </div>
 
-  <script src="assets/data.js"></script>
-  <script src="assets/app.js"></script>
 </body>
 </html>

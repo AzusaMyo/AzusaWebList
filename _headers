@@ -1,0 +1,8 @@
+/assets/data.js
+  Cache-Control: public, no-cache
+
+/admin
+  X-Robots-Tag: noindex
+
+/admin.html
+  X-Robots-Tag: noindex
