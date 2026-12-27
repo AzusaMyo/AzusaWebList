@@ -615,7 +615,86 @@ window.CATEGORIES = ${JSON.stringify(cats, null, 2)};
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
 
+  // 记录待核对的书签网址，仅存本机，撤销导入后不会阻止原有列表的提交。
+  const reviewKey = "azusa.bookmarkReview";
+  const pendingUrls = new Set(catalog.read(reviewKey, [], list => Array.isArray(list) ? list : []));
+  function needsReview() {
+    return pendingUrls.size > 0 && cats.some(cat => cat.sites.some(s => pendingUrls.has(s.url)));
+  }
+
+  // Chrome 和 Safari 的 Netscape HTML 书签。模板内容保持离线，不插入页面。
+  function importBookmarks(html) {
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    const known = new Set(cats.flatMap(cat => cat.sites.map(site => new URL(site.url).href)));
+    const folders = new Map();
+    let skipped = 0, added = 0;
+    for (const anchor of template.content.querySelectorAll("a[href]")) {
+      const raw = anchor.getAttribute("href");
+      if (!catalog.isWebUrl(raw)) { skipped++; continue; }
+      const url = new URL(raw).href;
+      if (known.has(url)) { skipped++; continue; }
+      const path = [];
+      for (let node = anchor.parentElement; node; node = node.parentElement) {
+        if (node.tagName !== "DL") continue;
+        const heading = node.previousElementSibling;
+        if (heading?.tagName === "H3") path.unshift(heading.textContent.trim());
+      }
+      const name = path.filter(Boolean).join(" / ") || "导入书签";
+      if (!folders.has(name)) folders.set(name, []);
+      folders.get(name).push({ url, name: anchor.textContent.trim() || new URL(url).hostname });
+      known.add(url);
+      pendingUrls.add(url);
+      added++;
+    }
+    let id = 1;
+    const ids = new Set(cats.map(c => c.id));
+    for (const [name, sites] of folders) {
+      const existing = cats.find(c => c.name === name);
+      if (existing) existing.sites.push(...sites);
+      else {
+        while (ids.has("bookmarks-" + id)) id++;
+        cats.push({ id: "bookmarks-" + id++, name, icon: "📁", sites });
+      }
+    }
+    if (added) {
+      markDirty();
+      renderCategories();
+      renderExportPreview();
+    }
+    return `已添加 ${added} 个网站，跳过 ${skipped} 个重复或不支持的链接。`;
+  }
+
+  function exportBookmarks() {
+    if (!validateData()) return;
+    const rows = [
+      "<!DOCTYPE NETSCAPE-Bookmark-file-1>",
+      '<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">',
+      "<TITLE>AzusaWebList</TITLE>", "<H1>AzusaWebList</H1>", "<DL><p>"
+    ];
+    for (const cat of cats) {
+      rows.push(`  <DT><H3>${escapeHtml(cat.name)}</H3>`, "  <DL><p>");
+      for (const site of cat.sites) {
+        rows.push(`    <DT><A HREF="${escapeAttr(site.url)}">${escapeHtml(site.name)}</A>`);
+      }
+      rows.push("  </DL><p>");
+    }
+    rows.push("</DL><p>");
+    download("AzusaWebList.html", rows.join("\n"), "text/html;charset=utf-8");
+  }
+
   function bindGlobalActions() {
+    document.getElementById("exportBookmarks").onclick = exportBookmarks;
+    document.getElementById("mergeBookmarks").onclick = async () => {
+      const file = document.getElementById("bookmarkFile").files[0];
+      const status = document.getElementById("bookmarkStatus");
+      if (!file) { status.textContent = "请先选择 HTML 书签文件"; return; }
+      try {
+        status.textContent = importBookmarks(await file.text());
+      } catch {
+        status.textContent = "读取失败，请检查书签文件";
+      }
+    };
     document.getElementById("addCatBtn").addEventListener("click", addCategory);
 
     document.getElementById("hardResetBtn").addEventListener("click", resetData);
@@ -707,6 +786,7 @@ window.CATEGORIES = ${JSON.stringify(cats, null, 2)};
     if (!await saveLocal()) return;
     const gh = loadGh();
     if (gh.autoPush && gh.token && gh.owner && gh.repo) {
+      if (needsReview()) return toast("书签已保存在本机，请检查后手动推送");
       ghPush({ automatic: true });
     } else {
       toast(gh.autoPush ? "已保存到本地，配置 GitHub 后才能自动推送" : "已保存到本地，刷新首页即可查看", "success");
@@ -720,6 +800,7 @@ window.CATEGORIES = ${JSON.stringify(cats, null, 2)};
     try {
       const password = document.getElementById("cfgPwd");
       if (password.value.trim()) await setPassword(password.value.trim());
+      if (needsReview()) localStorage.setItem(reviewKey, JSON.stringify([...pendingUrls]));
       localStorage.setItem("azusa.categories", JSON.stringify(cats));
       localStorage.setItem("azusa.config", JSON.stringify(config));
       password.value = "";
@@ -890,6 +971,8 @@ window.CATEGORIES = ${JSON.stringify(cats, null, 2)};
       return;
     }
     if (!opts.automatic && !await saveLocal()) return;
+    const review = needsReview();
+    if (review && !confirm("本次包含浏览器书签。确认已移除私人链接，并将列表提交到 GitHub？")) return;
 
     pushBtn.disabled = true;
     const label = pushBtn.textContent;
@@ -930,6 +1013,10 @@ window.CATEGORIES = ${JSON.stringify(cats, null, 2)};
       }
 
       const result = await putRes.json();
+      if (review && content === buildDataJs()) {
+        pendingUrls.clear();
+        localStorage.removeItem(reviewKey);
+      }
       toast("已提交到 GitHub，请在 Cloudflare 查看部署状态", "success");
       if (!opts.automatic && result.commit?.html_url) {
         window.open(result.commit.html_url, "_blank", "noopener");

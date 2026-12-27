@@ -4,12 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AzusaWebList · 后台管理</title>
-  <link rel="stylesheet" href="assets/style.css?v=3" />
-  <link rel="stylesheet" href="assets/admin.css?v=3" />
+  <link rel="stylesheet" href="assets/style.css?v=4" />
+  <link rel="stylesheet" href="assets/admin.css?v=4" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>🌸</text></svg>" />
-  <script defer src="assets/data.js?v=3"></script>
-  <script defer src="assets/catalog.js?v=3"></script>
-  <script defer src="assets/admin.js?v=3"></script>
+  <script defer src="assets/data.js?v=4"></script>
+  <script defer src="assets/catalog.js?v=4"></script>
+  <script defer src="assets/admin.js?v=4"></script>
 </head>
 <body data-theme="light">
 
@@ -205,6 +205,13 @@
         <textarea id="exportPreview" rows="14" readonly></textarea>
       </div>
 
+      <div class="form-card">
+        <h3>浏览器书签</h3>
+        <p class="muted">支持 Chrome、Safari 等浏览器导出的 HTML 书签。保留文件夹路径，跳过重复网址和非 HTTP 链接。导入会追加到当前列表，可撤销。发布前请检查是否含私人链接。</p>
+        <div class="row"><input id="bookmarkFile" type="file" accept=".html,.htm,text/html" aria-label="选择书签文件"></div>
+        <div class="row"><button class="btn primary" id="mergeBookmarks">合并书签</button><button class="btn" id="exportBookmarks">导出 HTML 书签</button></div>
+        <p id="bookmarkStatus" role="status"></p>
+      </div>
       <div class="form-card">
         <h3>📥 导入</h3>
         <p class="muted">粘贴 JSON 或本后台导出的 data.js。仅解析 JSON 数据，导入后可撤销。</p>

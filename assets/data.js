@@ -33,8 +33,7 @@ window.SITE_CONFIG = {
   "heroButtons": [
     { "icon": "🎲", "label": "随机一个", "action": "random" },
     { "icon": "🌸", "label": "撒花",     "action": "petals-burst" },
-    { "icon": "🌗", "label": "切换主题", "action": "theme" },
-    { "icon": "⚙",  "label": "后台",     "action": "url", "url": "admin.html" }
+    { "icon": "🌗", "label": "切换主题", "action": "theme" }
   ]
 };
 

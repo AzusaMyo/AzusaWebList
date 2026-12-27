@@ -995,3 +995,121 @@ a { color: inherit; text-decoration: none; }
   opacity: 1;
   transform: translateX(-50%) translateY(0);
 }
+
+/* 搜索与快捷入口 */
+[data-theme="dark"] {
+  --panel: #292338;
+  --panel-2: #362d45;
+  --border: #57435b;
+  --text-2: #dec7dc;
+}
+.hero { overflow: visible; min-height: 290px; z-index: 4; }
+.hero-overlay { border-radius: inherit; }
+.hero:focus-within { z-index: 10; }
+.search-wrap { padding-right: 6px; }
+.engine-btn img { width: 19px; height: 19px; object-fit: contain; }
+.engine-btn.active { background: var(--panel); box-shadow: 0 0 0 2px var(--primary); }
+#submitSearch {
+  border: none; background: #b43269; color: white; border-radius: 50%; display: grid;
+  place-items: center; width: 38px; height: 38px; cursor: pointer;
+}
+#suggestions {
+  position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 8;
+  padding: 5px; border-radius: 16px; background: var(--panel); color: var(--text);
+  max-height: min(240px, 38vh); overflow: auto; box-shadow: var(--shadow-lg);
+  text-align: left; border: 1px solid var(--border);
+}
+#suggestions > div {
+  padding: 10px; border-radius: 10px; display: flex; align-items: center;
+  gap: 12px; cursor: pointer; overflow-wrap: anywhere;
+}
+#suggestions small { margin-left: auto; color: var(--text-2); }
+#suggestions > div:hover, #suggestions [aria-selected="true"] { background: rgba(var(--primary-rgb),.18); }
+.tools, .actions { display: flex; gap: 8px; align-items: center; }
+.tools { margin: 14px 12px 0; }
+.tools button, .actions button, dialog select {
+  font: inherit; font-size: 13px; cursor: pointer; padding: 8px; border: 1px solid var(--border);
+  border-radius: 10px; background: var(--panel); color: var(--text);
+}
+.tools button { flex: 1; }
+.tools button:hover, .actions button:hover { border-color: var(--primary); }
+dialog {
+  background: var(--panel); color: var(--text); width: min(400px, 93vw);
+  max-height: 88dvh; border-radius: 22px; border: 1px solid var(--border); padding: 22px;
+}
+dialog::backdrop { background: rgba(34, 12, 32, .46); backdrop-filter: blur(5px); }
+dialog h2, #pins h2 { margin: 0 0 12px; font-size: 18px; }
+dialog label { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+dialog input { width: 19px; height: 19px; accent-color: #bf386d; }
+dialog p { font-size: 13px; color: var(--text-2); }
+.actions { justify-content: flex-end; margin-top: 14px; }
+#visited { max-height: 54vh; overflow-y: auto; }
+#visited a { display: block; padding: 12px; border-bottom: 1px solid var(--border); }
+#visited a:hover { background: var(--panel-2); }
+#pins { padding: 14px; background: var(--panel); border-radius: 16px; margin-bottom: 12px; }
+#pins h2 { font-size: 14px; }
+#pins > div { display: flex; flex-wrap: wrap; gap: 8px; }
+#pins > div > div { background: var(--panel-2); border: 1px solid var(--border); border-radius: 20px; }
+#pins a { display: inline-block; padding: 7px 0 7px 13px; overflow-wrap: anywhere; }
+#pins button, .fold, .more, .dock button {
+  border: 0; background: none; cursor: pointer; color: var(--text-2); font: inherit;
+}
+#pins button, .fold { width: 32px; height: 32px; font-size: 17px; }
+.fold[aria-expanded="false"] { transform: rotate(-90deg); }
+.more { position: absolute; top: 50%; right: 3px; width: 32px; height: 32px; font-size: 10px; padding: 0; }
+.star { top: auto; bottom: 50%; transform: none; height: 32px; color: var(--text-3); }
+.more:hover, .fold:hover { color: var(--primary); }
+.card-icon:has(img) { background-color: white !important; }
+.card-icon img { object-fit: contain; padding: 5px; border-radius: 10px; }
+.two-lines .card-desc { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+[data-theme="dark"] .card, [data-theme="dark"] .sidebar { background: rgba(42,34,56,.89); }
+.dock { display: none; }
+@media (max-width: 860px) {
+  .dock { display: flex; position: fixed; bottom: 0; inset-inline: 0; z-index: 42;
+    padding: 5px 6px calc(5px + env(safe-area-inset-bottom)); background: var(--panel);
+    border-top: 1px solid var(--border); box-shadow: var(--shadow-md); }
+  .dock button { flex: 1; min-height: 44px; font-weight: 500; border-radius: 16px; }
+  .dock button[data-go="find"], .dock button[aria-pressed="true"] { color: white; background: #b43269; }
+  .back-to-top, .app-toast { bottom: calc(68px + env(safe-area-inset-bottom)); }
+  .main { padding-bottom: calc(82px + env(safe-area-inset-bottom)); }
+  .sidebar-toggle { display: none; }
+  .hero { margin-top: 10px; min-height: 0; padding: 16px 0; }
+  .hero-meta { margin-bottom: 2px; }
+  .hero-title { margin: 0; font-size: 22px; }
+  .hero-subtitle { margin-bottom: 10px; }
+  .hero-tip { display: none; }
+  .hero-tags { margin-top: 10px; }
+  .hero-content { padding-inline: 12px; }
+  .wp-shuffle { top: 8px; right: 8px; }
+  .toolbar { gap: 7px; }
+}
+@media (max-width: 600px), (min-width: 861px) and (max-width: 946px) {
+  .search-wrap { grid-template-columns: minmax(0,1fr) auto auto; padding: 5px 8px; }
+  #submitSearch { grid-column: 3; height: 34px; width: 34px; }
+  .search-wrap .engines { height: 34px; }
+  .hero-tags { display: flex; }
+}
+@media (max-width: 480px) {
+  .star { top: 5px; bottom: auto; right: 3px; width: 36px; height: 40px; }
+  .more { top: 5px; right: 39px; height: 40px; width: 34px; }
+  .card-link { padding: var(--card-pad) 10px 10px; }
+  .card-title { font-size: 13px; }
+  .card-desc { font-size: 11.5px; }
+  .hero-tags .tag { padding-inline: 7px; }
+  .hero { margin-bottom: 10px; }
+}
+@media (max-width: 365px) {
+  .card-title, .card-desc { white-space: normal; overflow-wrap: anywhere; }
+  .hero-subtitle { display: none; }
+  .hero-title { margin-bottom: 8px; }
+}
+#suggestions mark { color: inherit; background: rgba(var(--primary-rgb),.32); border-radius: 3px; }
+.ctx-menu { max-height: 92dvh; overflow: auto; }
+@media (hover: hover) {
+  .card .more { opacity: .45; }
+  .card:hover .more, .more:focus-visible { opacity: 1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-anim="on"] .star[aria-pressed="true"] { animation: star-pop .2s ease-out; }
+}
+@keyframes star-pop { 50% { transform: scale(1.18); } }

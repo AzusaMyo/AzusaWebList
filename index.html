@@ -6,11 +6,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AzusaWebList — 网址导航</title>
   <meta name="description" content="一个简洁优雅的网址导航 / 个人收藏夹。" />
-  <link rel="stylesheet" href="assets/style.css?v=3" />
+  <link rel="stylesheet" href="assets/style.css?v=4" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>🌸</text></svg>" />
-  <script defer src="assets/data.js?v=3"></script>
-  <script defer src="assets/catalog.js?v=3"></script>
-  <script defer src="assets/app.js?v=3"></script>
+  <script defer src="assets/data.js?v=4"></script>
+  <script defer src="assets/catalog.js?v=4"></script>
+  <script defer src="assets/app.js?v=4"></script>
 </head>
 <body>
   <!-- 全局背景层 -->
@@ -24,18 +24,19 @@
       <span class="brand-logo">🌸</span>
       <span class="brand-name">AzusaWebList</span>
     </div>
+    <div class="tools"><button data-go="recent">最近访问</button><button data-go="settings">个性设置</button></div>
     <nav class="nav" id="nav" aria-label="网站分类"></nav>
     <div class="sidebar-footer">
       <div class="corner-nav" aria-label="站点信息">
         <div class="corner-brand">
           <span class="corner-flower">🌸</span>
-          <span class="corner-name">AzusaNav</span>
+          <span class="corner-name">AzusaWebList</span>
           <span class="corner-year">© 2026</span>
         </div>
         <div class="corner-links">
           <a class="corner-azusa" href="https://azusa.uk/" target="_blank" rel="noopener noreferrer">梓</a>
           <span class="corner-sep">·</span>
-          <a class="corner-about" href="#siteFooter">关于</a>
+          <a class="corner-about" href="#about">关于</a>
         </div>
       </div>
       <div class="uptime" id="uptime">已稳定运行 0 天</div>
@@ -59,21 +60,23 @@
         <div class="search-wrap">
           <div class="engines" id="engines">
             <button class="engine-btn active" data-engine="local" title="站内搜索" aria-label="站内搜索" aria-pressed="true">📚</button>
-            <button class="engine-btn" data-engine="google" title="Google" aria-label="Google" aria-pressed="false">🌐</button>
-            <button class="engine-btn" data-engine="bing" title="Bing" aria-label="Bing" aria-pressed="false">Ⓑ</button>
-            <button class="engine-btn" data-engine="baidu" title="百度" aria-label="百度" aria-pressed="false">百</button>
-            <button class="engine-btn" data-engine="ddg" title="DuckDuckGo" aria-label="DuckDuckGo" aria-pressed="false">🦆</button>
+            <button class="engine-btn" data-engine="google" title="Google" aria-label="Google" aria-pressed="false"><img src="assets/icons/google.com.png" alt=""></button>
+            <button class="engine-btn" data-engine="bing" title="Bing" aria-label="Bing" aria-pressed="false"><img src="assets/icons/bing.com.png" alt=""></button>
+            <button class="engine-btn" data-engine="baidu" title="百度" aria-label="百度" aria-pressed="false"><img src="assets/icons/baidu.com.png" alt=""></button>
+            <button class="engine-btn" data-engine="ddg" title="DuckDuckGo" aria-label="DuckDuckGo" aria-pressed="false"><img src="assets/icons/duckduckgo.com.png" alt=""></button>
           </div>
-          <input id="searchInput" type="text" aria-label="搜索" placeholder="搜索名称、网址、分类…" enterkeyhint="search" autocomplete="off" />
+          <input id="searchInput" role="combobox" aria-controls="suggestions" aria-expanded="false" aria-autocomplete="list" type="text" aria-label="搜索" placeholder="搜索名称、网址、分类…" enterkeyhint="search" autocomplete="off" />
           <button class="search-clear" id="searchClear" aria-label="清空搜索" title="清除" hidden>✕</button>
-          <kbd class="kbd">/</kbd>
+          <button id="submitSearch" aria-label="执行搜索"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg></button>
+          <div id="suggestions" role="listbox" aria-label="搜索建议" hidden></div>
         </div>
-        <div class="hero-tip" id="searchTip">⌨️ <kbd>/</kbd> 搜索 · <kbd>?</kbd> 快捷键 · 回车打开首个结果</div>
+        <div class="hero-tip" id="searchTip"><kbd>⌘ / Ctrl + K</kbd> 搜索 · <kbd>?</kbd> 快捷键 · 回车打开首个结果</div>
         <div class="hero-tags" id="heroTags"></div>
       </div>
       <button class="wp-shuffle" id="wpShuffle" aria-label="换张壁纸" title="换张壁纸">🔀</button>
     </section>
 
+    <section id="pins" hidden><h2>我的置顶</h2><div></div></section>
     <!-- Toolbar -->
     <div class="toolbar">
       <div class="toolbar-left" id="resultInfo" role="status"></div>
@@ -109,6 +112,7 @@
 
   <!-- 右键菜单 -->
   <div class="ctx-menu" id="ctxMenu" hidden>
+    <button data-act="pin">置顶</button>
     <button data-act="open">↗ 新标签打开</button>
     <button data-act="open-self">⤴ 当前页打开</button>
     <button data-act="copy">📋 复制链接</button>
@@ -125,7 +129,7 @@
         <button class="icon-close" id="helpClose" aria-label="关闭帮助">✕</button>
       </div>
       <div class="help-body">
-        <div class="kbd-row"><kbd>/</kbd><span>聚焦搜索框</span></div>
+        <div class="kbd-row"><kbd>/</kbd><span>聚焦搜索框，也可按 Ctrl / ⌘ + K</span></div>
         <div class="kbd-row"><kbd>Esc</kbd><span>清空搜索 / 关闭弹窗</span></div>
         <div class="kbd-row"><kbd>↵</kbd><span>打开首个结果或用所选引擎搜索</span></div>
         <div class="kbd-row"><kbd>?</kbd><span>显示这个帮助</span></div>
@@ -139,5 +143,34 @@
     </div>
   </div>
 
+  <nav class="dock" aria-label="快捷导航">
+    <button data-go="home">首页</button><button data-go="nav">分类</button>
+    <button data-go="find">搜索</button><button data-go="stars">收藏</button>
+    <button data-go="settings">设置</button>
+  </nav>
+  <dialog id="preferences">
+    <form id="options">
+      <h2>个性化设置</h2>
+      <label>主题<select name="theme"><option value="">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+      <label>卡片密度<select name="density"><option value="compact">紧凑</option><option value="normal">标准</option><option value="cozy">宽松</option></select></label>
+      <label>壁纸<select name="wallpaper"><option value="">站点默认</option><option value="off">纯色渐变</option></select></label>
+      <label>双行简介<input name="lines" type="checkbox"></label>
+      <label>毛玻璃<input name="glassmorphism" type="checkbox"></label>
+      <label>界面动画<input name="enableAnimations" type="checkbox"></label>
+      <label>花瓣数量<select name="amount"><option value="0">关闭</option><option value="0.5">少量</option><option value="1">标准</option><option value="2">较多</option></select></label>
+      <label>花瓣速度<select name="speed"><option value="0.6">舒缓</option><option value="1">标准</option><option value="1.5">轻快</option></select></label>
+      <label>记录最近访问<input name="history" type="checkbox"></label>
+      <p>仅保存在本浏览器。关闭记录会清空最近访问。</p>
+      <div class="actions"><button type="button" data-close>取消</button><button class="chip active">保存并应用</button></div>
+    </form>
+  </dialog>
+  <dialog id="historyDialog">
+    <h2>最近访问</h2><div id="visited"></div>
+    <div class="actions"><button id="forget">清空记录</button><button data-close>关闭</button></div>
+  </dialog>
+  <dialog id="about"><h2>🌸 AzusaWebList</h2><p>桜の下で出会う</p>
+    <p>梓的个人网址集。收藏、置顶、访问记录和偏好都保存在当前浏览器。</p>
+    <div class="actions"><a href="https://azusa.uk/">梓的主页 ↗</a><button data-close>关闭</button></div>
+  </dialog>
 </body>
 </html>

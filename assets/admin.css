@@ -485,3 +485,9 @@ body { background: var(--bg); }
   .hero-btn-row .icon-btn { grid-column: 4; grid-row: 1; }
   .toast { width: max-content; max-width: 92vw; }
 }
+@media (max-width: 760px) {
+  .admin-search { display: block; flex-basis: 100%; margin: 0; }
+  .admin-search-results { max-height: 42vh; }
+  .site-mini .mini-del { visibility: visible; width: 34px; height: 34px; }
+}
+#bookmarkFile { max-width: 100%; }

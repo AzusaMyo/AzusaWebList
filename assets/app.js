@@ -25,7 +25,128 @@
   const helpModal   = document.getElementById("helpModal");
   const helpClose   = document.getElementById("helpClose");
 
-  const cfg = window.SITE_CONFIG || {};
+  const prefs = catalog.read("azusa.preferences", {}) || {};
+  const cfg = { ...window.SITE_CONFIG };
+  for (const key of ["density", "glassmorphism", "enableAnimations"]) {
+    if (prefs[key] !== undefined) cfg[key] = prefs[key];
+  }
+  if (prefs.amount !== undefined) cfg.petals = Number(prefs.amount) > 0;
+  if (prefs.wallpaper === "off") cfg.wallpaperMode = "off";
+  else if (cfg.wallpapers?.includes(prefs.wallpaper)) {
+    cfg.wallpapers = [prefs.wallpaper, ...cfg.wallpapers.filter(url => url !== prefs.wallpaper)];
+    cfg.wallpaperMode = "static";
+  }
+  const byUrl = new Map(window.CATEGORIES.flatMap(c => c.sites.map(s => [s.url, s])));
+  const getList = key => {
+    const list = catalog.read(key, []);
+    return Array.isArray(list) ? list.filter(url => byUrl.has(url)) : [];
+  };
+  function store(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); return true; }
+    catch { toast("浏览器无法保存设置"); return false; }
+  }
+  let recent = getList("azusa.recent");
+  const pinned = new Set(getList("azusa.pinned"));
+  const folded = new Set(catalog.read("azusa.folded", [], list => Array.isArray(list) ? list : []));
+  const pins = document.getElementById("pins");
+  const preferences = document.getElementById("preferences");
+  const historyDialog = document.getElementById("historyDialog");
+
+  function renderLinks(container, urls, removable) {
+    container.replaceChildren();
+    for (const url of urls) {
+      const row = document.createElement("div");
+      const link = document.createElement("a");
+      link.href = url;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = byUrl.get(url).name;
+      link.title = hostOf(url);
+      link.onclick = () => bumpHit(url);
+      row.append(link);
+      if (removable) {
+        const btn = document.createElement("button");
+        btn.textContent = "×";
+        btn.setAttribute("aria-label", "取消置顶 " + link.textContent);
+        btn.onclick = () => togglePin(url);
+        row.append(btn);
+      }
+      container.append(row);
+    }
+    if (!urls.length && !removable) container.textContent = prefs.history === false ? "最近访问记录已关闭" : "还没有访问记录";
+  }
+  function renderPins() {
+    pins.hidden = !pinned.size || state.onlyFavorites || (state.engine === "local" && !!searchInput.value.trim());
+    renderLinks(pins.lastElementChild, [...pinned], true);
+  }
+  function togglePin(url) {
+    if (pinned.has(url)) pinned.delete(url);
+    else pinned.add(url);
+    store("azusa.pinned", [...pinned]);
+    renderPins();
+    toast(pinned.has(url) ? "已置顶到首页" : "已取消置顶");
+  }
+  function showRecent() {
+    renderLinks(document.getElementById("visited"), recent, false);
+    if (!historyDialog.open) historyDialog.showModal();
+  }
+  document.getElementById("forget").onclick = () => {
+    recent = [];
+    store("azusa.recent", recent);
+    showRecent();
+  };
+  document.querySelectorAll("[data-close]").forEach(btn => btn.onclick = () => btn.closest("dialog").close());
+  const form = document.getElementById("options");
+  const fields = form.elements;
+  (window.SITE_CONFIG.wallpapers || []).forEach((url, i) => fields.wallpaper.add(new Option("壁纸 " + (i + 1), url)));
+  function showPreferences() {
+    fields.theme.value = catalog.read("azusa.themeMode", null) ?? savedTheme();
+    fields.wallpaper.value = prefs.wallpaper || "";
+    fields.density.value = cfg.density || "normal";
+    fields.lines.checked = !!prefs.lines;
+    fields.amount.value = prefs.amount ?? (cfg.petals === false ? "0" : "1");
+    fields.speed.value = prefs.speed || "1";
+    fields.history.checked = prefs.history !== false;
+    fields.glassmorphism.checked = cfg.glassmorphism !== false;
+    fields.enableAnimations.checked = cfg.enableAnimations !== false;
+    preferences.showModal();
+  }
+  form.onsubmit = e => {
+    e.preventDefault();
+    const next = {};
+    for (const el of fields) {
+      if (el.name) next[el.name] = el.type === "checkbox" ? el.checked : el.value;
+    }
+    if (!store("azusa.preferences", next) || !store("azusa.themeMode", next.theme)) {
+      form.querySelector("p").textContent = "无法保存，请允许浏览器使用本地存储。";
+      return;
+    }
+    if (!next.history) store("azusa.recent", []);
+    location.reload();
+  };
+  document.querySelectorAll("[data-go]").forEach(btn => btn.onclick = () => {
+    if (btn.dataset.go === "nav") return toggleBtn.click();
+    closeSidebar();
+    switch (btn.dataset.go) {
+      case "settings": showPreferences(); break;
+      case "recent": showRecent(); break;
+      case "home": state.onlyFavorites = false; searchInput.value = ""; renderContent(); goTop(); break;
+      case "find": focusSearch(); break;
+      case "stars": favoritesOnly.click(); goTop(); break;
+    }
+  });
+  function goTop() {
+    history.replaceState(null, "", location.pathname + location.search);
+    window.scrollTo({ top: 0, behavior: reduceMotion.matches ? "instant" : "smooth" });
+    scheduleNavUpdate();
+  }
+  function focusSearch() {
+    closeSidebar();
+    searchInput.focus({ preventScroll: true });
+    searchInput.select();
+    searchInput.scrollIntoView({ block: "center" });
+  }
+
   const state = { onlyFavorites: false, activeCat: null, engine: "local" };
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const favoritesOnly = document.getElementById("favoritesOnly");
@@ -40,6 +161,10 @@
     return hits && typeof hits === "object" && !Array.isArray(hits) ? hits : {};
   }
   function bumpHit(url) {
+    if (prefs.history !== false) {
+      recent = [url, ...recent.filter(item => item !== url)].slice(0, 20);
+      store("azusa.recent", recent);
+    }
     const h = getHits();
     h[url] = (h[url] || 0) + 1;
     try { localStorage.setItem(HITS_KEY, JSON.stringify(h)); }
@@ -56,6 +181,7 @@
       root.style.setProperty("--primary-2", lighten(cfg.themeColor, 0.15));
       root.style.setProperty("--primary-rgb", hexToRgb(cfg.themeColor));
     }
+    root.classList.toggle("two-lines", !!prefs.lines);
     root.setAttribute("data-density", cfg.density || "normal");
     root.setAttribute("data-anim",    cfg.enableAnimations === false ? "off" : "on");
     root.setAttribute("data-glass",   cfg.glassmorphism === false ? "off" : "on");
@@ -88,6 +214,9 @@
       img.decoding = "async";
       img.onload = () => {
         if (pending !== img) return;
+        if (!reduceMotion.matches && cfg.enableAnimations !== false) {
+          pageBg.animate?.([{ opacity: 0.35 }, { opacity: 1 }], { duration: 360, easing: "ease-out" });
+        }
         pageBg.classList.remove("fallback");
         pageBg.style.backgroundImage = `url("${img.src}")`;
       };
@@ -129,28 +258,15 @@
   //  时钟 + 问候语
   // ====================================================================
   function initClockGreeting() {
-    if (cfg.showClock !== false) {
-      const tick = () => {
-        const d = new Date();
-        const hh = String(d.getHours()).padStart(2, "0");
-        const mm = String(d.getMinutes()).padStart(2, "0");
-        clockEl.textContent = `🕐 ${hh}:${mm}`;
-      };
-      tick(); setInterval(tick, 30000);
-    } else {
-      clockEl.style.display = "none";
+    function tick() {
+      const now = new Date(), h = now.getHours();
+      const greeting = h < 6 ? "凌晨好" : h < 11 ? "早上好" : h < 13 ? "中午好" : h < 18 ? "下午好" : "晚上好";
+      if (cfg.showClock !== false) clockEl.textContent = "🕐 " + now.toTimeString().slice(0, 5);
+      if (cfg.showGreeting !== false) greetingEl.textContent = "👋 " + greeting;
     }
-    if (cfg.showGreeting !== false) {
-      const h = new Date().getHours();
-      let g = "晚上好";
-      if (h < 6)        g = "凌晨好";
-      else if (h < 11)  g = "早上好";
-      else if (h < 13)  g = "中午好";
-      else if (h < 18)  g = "下午好";
-      greetingEl.textContent = "👋 " + g;
-    } else {
-      greetingEl.style.display = "none";
-    }
+    tick();
+    setInterval(tick, 15000);
+    document.addEventListener("visibilitychange", tick);
   }
 
   // ====================================================================
@@ -181,7 +297,7 @@
       case "random": openRandom(); break;
       case "theme": toggleTheme(); break;
       case "shuffle-wp": wpShuffle?.click(); break;
-      case "scroll-top": window.scrollTo({ top: 0, behavior: reduceMotion.matches ? "instant" : "smooth" }); break;
+      case "scroll-top": goTop(); break;
       case "search-focus": searchInput?.focus(); break;
       case "petals-burst": petalBurst(); break;
     }
@@ -219,23 +335,33 @@
           <span class="icon-bubble">${icon}</span>
           <span>${name}</span>
           <span class="category-count"></span>
+          <button class="fold" aria-label="折叠或展开${name}">⌄</button>
         </h2>
         <div class="grid"></div>`;
       const grid = section.querySelector(".grid");
+      const fold = section.querySelector(".fold");
+      fold.onclick = () => {
+        if (folded.has(cat.id)) folded.delete(cat.id);
+        else folded.add(cat.id);
+        store("azusa.folded", [...folded]);
+        renderContent();
+      };
       const entries = cat.sites.map((site, index) => {
         const card = createCard(site, cat.id);
         grid.append(card);
         const text = [site.name, site.desc, site.url, cat.name].join(" ").toLowerCase();
-        return { site, card, text, index };
+        const words = text.split(/[^a-z0-9]+/);
+        return { site, card, text, words, index };
       });
       fragment.append(section);
-      return { section, grid, entries, nav, count: section.querySelector(".category-count"),
+      return { section, grid, entries, nav, fold, count: section.querySelector(".category-count"),
         badge: nav.querySelector(".nav-count") };
     });
     contentEl.append(fragment);
     return categories;
   }
 
+  const iconHosts = new Set(`google.com bing.com duckduckgo.com youtube.com wikipedia.org archive.org chatgpt.com claude.com gemini.google.com perplexity.ai poe.com huggingface.co github.com developer.mozilla.org caniuse.com stackoverflow.com devdocs.io regex101.com figma.com excalidraw.com coolors.co unsplash.com pexels.com lucide.dev notion.com todoist.com raindrop.io deepl.com smallpdf.com photopea.com coursera.org edx.org khanacademy.org freecodecamp.org theodinproject.com ocw.mit.edu news.ycombinator.com producthunt.com alternativeto.net theverge.com arstechnica.com wired.com vercel.com netlify.com cloudflare.com firebase.google.com supabase.com railway.com speedtest.net fast.com virustotal.com haveibeenpwned.com downforeveryoneorjustme.com worldtimebuddy.com baidu.com`.split(" "));
   function createCard(site, cat) {
     const card = document.createElement("div");
     card.className = "card";
@@ -254,13 +380,15 @@
     const icon = link.firstElementChild;
     icon.setAttribute("aria-hidden", "true");
     if (site.color) icon.style.backgroundColor = site.color;
-    if (catalog.isWebUrl(site.icon)) {
+    const host = hostOf(site.url);
+    const local = iconHosts.has(host) ? "assets/icons/" + host + (host === "regex101.com" ? ".jpg" : ".png") : "";
+    if (catalog.isWebUrl(site.icon) || local) {
       const img = new Image();
       img.alt = "";
       img.loading = "lazy";
       img.decoding = "async";
       img.onerror = () => { icon.textContent = faviconFallback(site.url); };
-      img.src = site.icon;
+      img.src = catalog.isWebUrl(site.icon) ? site.icon : local;
       icon.append(img);
     } else {
       icon.textContent = site.icon || faviconFallback(site.url);
@@ -270,7 +398,11 @@
     star.dataset.url = site.url;
     star.setAttribute("aria-label", "收藏 " + site.name);
     updateStar(star);
-    card.append(link, star);
+    const more = document.createElement("button");
+    more.className = "more";
+    more.setAttribute("aria-label", site.name + " 更多操作");
+    more.textContent = "•••";
+    card.append(link, star, more);
     return card;
   }
 
@@ -284,6 +416,12 @@
   contentEl.addEventListener("click", e => {
     const link = e.target.closest(".card-link");
     if (link) return bumpHit(link.dataset.url);
+    const more = e.target.closest(".more");
+    if (more) {
+      e.stopPropagation();
+      const box = more.getBoundingClientRect();
+      return showContextMenu(box.left, box.bottom, more.parentElement.querySelector("a").dataset);
+    }
     const btn = e.target.closest(".star");
     if (!btn) return;
     const url = btn.dataset.url;
@@ -296,6 +434,10 @@
       if (star.dataset.url === url) updateStar(star);
     });
     renderContent();
+  });
+  contentEl.addEventListener("auxclick", e => {
+    const link = e.target.closest(".card-link");
+    if (e.button === 1 && link) bumpHit(link.dataset.url);
   });
   contentEl.addEventListener("contextmenu", e => {
     const link = e.target.closest(".card-link");
@@ -310,10 +452,14 @@
     searchClear.hidden = !searchInput.value;
     matches = [];
     for (const group of groups) {
+      group.fold.hidden = !!query || state.onlyFavorites;
+      group.grid.hidden = !group.fold.hidden && folded.has(group.nav.dataset.cat);
+      group.fold.setAttribute("aria-expanded", String(!group.grid.hidden));
       let count = 0;
-      for (const { site, card, text } of group.entries) {
+      for (const { site, card, text, words } of group.entries) {
         const show = (!state.onlyFavorites || favorites.has(site.url)) &&
-          (!query || terms.every(term => text.includes(term)));
+          (!query || terms.every(term => /^[a-z]{2}$/.test(term)
+            ? words.some(word => word.startsWith(term)) : text.includes(term)));
         if (card.hidden !== !show) card.hidden = !show;
         if (show) {
           matches.push(site);
@@ -328,6 +474,8 @@
       group.badge.textContent = count;
     }
     const total = matches.length;
+    pins.hidden = !pinned.size || state.onlyFavorites || !!query;
+    suggest();
     resultInfo.textContent = query ? `共找到 ${total} 个匹配结果` :
       state.onlyFavorites ? `已收藏 ${total} 个网站` : `共收录 ${groups.length} 个分类 · ${total} 个网站`;
     document.getElementById("empty").hidden = total > 0;
@@ -339,14 +487,17 @@
     }
     favoritesOnly.setAttribute("aria-pressed", String(state.onlyFavorites));
     favoritesOnly.classList.toggle("active", state.onlyFavorites);
+    document.querySelector('[data-go="stars"]').setAttribute("aria-pressed", String(state.onlyFavorites));
     scheduleNavUpdate();
   }
 
   function jumpTo(id, smooth = true) {
     const target = document.getElementById("cat-" + id);
     if (!target || target.hidden) return;
+    if (folded.has(id) && !target.querySelector(".fold").hidden) target.querySelector(".fold").click();
     target.scrollIntoView({ behavior: smooth && !reduceMotion.matches ? "smooth" : "instant" });
     if (smooth) history.replaceState(null, "", "#" + encodeURIComponent(id));
+    scheduleNavUpdate();
     closeSidebar();
   }
 
@@ -366,6 +517,10 @@
       for (const group of visible) {
         if (!atBottom && group.section.getBoundingClientRect().top > 80) break;
         active = group;
+      }
+      if (atBottom) {
+        const chosen = visible.find(g => "#" + encodeURIComponent(g.nav.dataset.cat) === location.hash);
+        if (chosen && chosen.section.getBoundingClientRect().top >= -10) active = chosen;
       }
       backTop.classList.toggle("show", scrollY > 300);
       if (state.activeCat === active) return;
@@ -415,24 +570,75 @@
   document.getElementById("emptySearchExt").addEventListener("click", () => {
     window.open(engineUrl("google", searchInput.value.trim()), "_blank", "noopener");
   });
-  searchInput.addEventListener("keydown", e => {
-    if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+  const suggestions = document.getElementById("suggestions");
+  let selected = -1;
+  function closeSuggestions() {
+    selected = -1;
+    suggestions.hidden = true;
+    searchInput.setAttribute("aria-expanded", "false");
+    searchInput.removeAttribute("aria-activedescendant");
+  }
+  function suggest() {
+    closeSuggestions();
+    if (!searchInput.value.trim() || state.engine !== "local" || !matches.length || document.activeElement !== searchInput) return;
+    suggestions.replaceChildren();
+    matches.slice(0, 5).forEach((site, index) => {
+      const option = document.createElement("div");
+      option.id = "suggest-" + index;
+      option.setAttribute("role", "option");
+      const label = document.createElement("span");
+      const start = site.name.toLowerCase().indexOf(searchInput.value.trim().toLowerCase());
+      if (start === -1) label.textContent = site.name;
+      else {
+        const mark = document.createElement("mark");
+        const end = start + searchInput.value.trim().length;
+        mark.textContent = site.name.slice(start, end);
+        label.append(site.name.slice(0, start), mark, site.name.slice(end));
+      }
+      option.append(label);
+      const host = document.createElement("small");
+      host.textContent = hostOf(site.url);
+      option.append(host);
+      option.onmousedown = e => e.preventDefault();
+      option.onclick = () => openSite(site);
+      suggestions.append(option);
+    });
+    suggestions.hidden = false;
+    searchInput.setAttribute("aria-expanded", "true");
+  }
+  function openSite(site) {
+    closeSuggestions();
+    bumpHit(site.url);
+    window.open(site.url, "_blank", "noopener");
+  }
+  function submitSearch() {
     const q = searchInput.value.trim();
-    if (!q) return;
-    if (state.engine === "local") {
-      if (!matches.length) return;
-      bumpHit(matches[0].url);
-      window.open(matches[0].url, "_blank", "noopener");
-    } else {
-      window.open(engineUrl(state.engine, q), "_blank", "noopener");
-    }
+    if (!q) return focusSearch();
+    if (state.engine !== "local") window.open(engineUrl(state.engine, q), "_blank", "noopener");
+    else if (matches.length) openSite(matches[Math.max(0, selected)]);
+  }
+  document.getElementById("submitSearch").onclick = submitSearch;
+  searchInput.addEventListener("focus", suggest);
+  searchInput.addEventListener("blur", () => setTimeout(() => {
+    if (document.activeElement !== searchInput) closeSuggestions();
+  }, 160));
+  searchInput.addEventListener("keydown", e => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === "Enter") return submitSearch();
+    if (!["ArrowUp", "ArrowDown"].includes(e.key)) return;
+    if (suggestions.hidden) suggest();
+    if (suggestions.hidden) return;
+    e.preventDefault();
+    const n = suggestions.children.length;
+    selected = e.key === "ArrowDown" ? (selected + 1) % n : (selected <= 0 ? n - 1 : selected - 1);
+    Array.from(suggestions.children).forEach((el, i) => el.setAttribute("aria-selected", String(i === selected)));
+    searchInput.setAttribute("aria-activedescendant", "suggest-" + selected);
+    suggestions.children[selected].scrollIntoView({ block: "nearest" });
   });
-
   const tip = document.getElementById("searchTip");
   const localTip = [...tip.childNodes];
   const localPlaceholder = searchInput.placeholder;
-  enginesEl.addEventListener("click", e => {
-    const btn = e.target.closest(".engine-btn");
+  function chooseEngine(btn, focus) {
     if (!btn) return;
     enginesEl.querySelectorAll(".engine-btn").forEach(b => {
       b.classList.toggle("active", b === btn);
@@ -443,9 +649,13 @@
     searchInput.placeholder = local ? localPlaceholder : "使用 " + btn.title + " 搜索…";
     if (local) tip.replaceChildren(...localTip);
     else tip.textContent = "按回车使用 " + btn.title + " 搜索";
-    renderContent();
-    searchInput.focus();
-  });
+    if (focus) {
+      renderContent();
+      store("azusa.engine", state.engine);
+      searchInput.focus();
+    }
+  }
+  enginesEl.addEventListener("click", e => chooseEngine(e.target.closest(".engine-btn"), true));
 
   function engineUrl(engine, q) {
     const e = encodeURIComponent(q);
@@ -495,7 +705,11 @@
     }
   });
   sidebarMask.addEventListener("click", closeSidebar);
-  sidebar.querySelector(".corner-about").addEventListener("click", closeSidebar);
+  sidebar.querySelector(".corner-about").onclick = e => {
+    e.preventDefault();
+    closeSidebar();
+    document.getElementById("about").showModal();
+  };
   function closeSidebar() {
     sidebar.classList.remove("open");
     sidebarMask.classList.remove("show");
@@ -504,7 +718,7 @@
   window.addEventListener("scroll", scheduleNavUpdate, { passive: true });
   window.addEventListener("resize", scheduleNavUpdate);
   window.addEventListener("hashchange", restoreFromHash);
-  backTop.addEventListener("click", () => window.scrollTo({ top: 0, behavior: reduceMotion.matches ? "instant" : "smooth" }));
+  backTop.addEventListener("click", goTop);
 
   // ====================================================================
   //  右键菜单
@@ -513,6 +727,9 @@
 
   function initContextMenu() {
     document.addEventListener("click", () => hideContextMenu());
+    document.addEventListener("pointerdown", e => {
+      if (!e.target.closest(".search-wrap")) closeSuggestions();
+    });
     window.addEventListener("scroll", () => hideContextMenu(), { passive: true });
     document.addEventListener("keydown", e => { if (e.key === "Escape") hideContextMenu(); });
     ctxMenu.addEventListener("click", e => {
@@ -520,6 +737,7 @@
       if (!btn || !ctxTarget) return;
       const act = btn.dataset.act;
       const t = ctxTarget;
+      if (act === "pin") togglePin(t.url);
       if (act === "open" || act === "open-self") bumpHit(t.url);
       if (act === "open")        window.open(t.url, "_blank", "noopener");
       else if (act === "open-self") location.href = t.url;
@@ -531,6 +749,7 @@
   }
 
   function showContextMenu(x, y, data) {
+    ctxMenu.querySelector('[data-act="pin"]').textContent = pinned.has(data.url) ? "取消置顶" : "置顶到首页";
     ctxTarget = data;
     ctxMenu.hidden = false;
     // 防止超出视口
@@ -538,8 +757,8 @@
     const W = window.innerWidth, H = window.innerHeight;
     if (x + rect.width  > W) x = W - rect.width  - 8;
     if (y + rect.height > H) y = H - rect.height - 8;
-    ctxMenu.style.left = x + "px";
-    ctxMenu.style.top  = y + "px";
+    ctxMenu.style.left = Math.max(4, x) + "px";
+    ctxMenu.style.top  = Math.max(4, y) + "px";
   }
   function hideContextMenu() {
     ctxMenu.hidden = true;
@@ -552,7 +771,12 @@
   let gPressed = 0;
   function initShortcuts() {
     document.addEventListener("keydown", e => {
-      if (e.isComposing) return;
+      if (e.isComposing || document.querySelector("dialog[open]")) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        helpModal.hidden = true;
+        return focusSearch();
+      }
       if (e.key === "Escape" && sidebar.classList.contains("open")) {
         closeSidebar();
         toggleBtn.focus();
@@ -587,7 +811,7 @@
       switch (e.key) {
         case "/":
           e.preventDefault();
-          searchInput.focus();
+          focusSearch();
           break;
         case "r": openRandom(); break;
         case "w": wpShuffle?.click(); break;
@@ -598,7 +822,7 @@
           break;
         case "t":
           if (Date.now() - gPressed < 800) {
-            window.scrollTo({ top: 0, behavior: reduceMotion.matches ? "instant" : "smooth" });
+            goTop();
             gPressed = 0;
           }
           break;
@@ -620,16 +844,18 @@
   // ====================================================================
   //  主题
   // ====================================================================
-  function initTheme() {
-    let saved;
-    try { saved = localStorage.getItem("theme"); } catch {}
-    const prefer = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-    document.documentElement.setAttribute("data-theme", saved || prefer);
+  function savedTheme() {
+    try { return localStorage.getItem("theme") || ""; } catch { return ""; }
   }
+  function initTheme() {
+    const saved = catalog.read("azusa.themeMode", null) ?? savedTheme();
+    document.documentElement.dataset.theme = saved || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  }
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", initTheme);
   function toggleTheme() {
     const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", cur);
-    try { localStorage.setItem("theme", cur); } catch {}
+    store("azusa.themeMode", cur);
     toast(cur === "dark" ? "🌙 已切换到深色模式" : "☀️ 已切换到浅色模式");
   }
 
@@ -785,9 +1011,9 @@
         ctx.fillStyle = this.color;
         const s = this.size;
         ctx.beginPath();
-        ctx.moveTo(0, -s * 0.5);
-        ctx.bezierCurveTo(s * 0.55, -s * 0.5, s * 0.55, s * 0.4, 0, s * 0.55);
-        ctx.bezierCurveTo(-s * 0.55, s * 0.4, -s * 0.55, -s * 0.5, 0, -s * 0.5);
+        ctx.moveTo(0, -s * 0.3);
+        ctx.bezierCurveTo(s * 0.38, -s * 0.85, s * 0.68, s * 0.22, 0, s * 0.55);
+        ctx.bezierCurveTo(-s * 0.68, s * 0.22, -s * 0.38, -s * 0.85, 0, -s * 0.3);
         ctx.fill();
         ctx.fillStyle = "rgba(255,255,255,0.35)";
         ctx.beginPath();
@@ -799,7 +1025,7 @@
       }
     }
 
-    const base = cfg.petals === false ? 0 : Math.min(30, Math.floor(innerWidth * innerHeight / 38000));
+    const base = cfg.petals === false ? 0 : Math.min(50, Math.floor(innerWidth * innerHeight / 38000 * (Number(prefs.amount) || 1)));
     const petals = Array.from({ length: base }, () => new Petal());
     let raf, last = 0;
     function loop(now) {
@@ -809,7 +1035,7 @@
         ctx.clearRect(0, 0, W, H);
         for (let i = petals.length - 1; i >= 0; i--) {
           const p = petals[i];
-          if (!p.update(Math.min(elapsed, 100) * 0.06)) petals.splice(i, 1);
+          if (!p.update(Math.min(elapsed, 100) * 0.06 * (Number(prefs.speed) || 1))) petals.splice(i, 1);
           else if (p.y >= -p.size) p.draw();
         }
       }
@@ -847,6 +1073,9 @@
   if (heroSubtitle && cfg.subtitle) heroSubtitle.textContent = cfg.subtitle;
   initTheme();
   const groups = buildCatalog();
+  renderPins();
+  const engine = catalog.read("azusa.engine", "local");
+  chooseEngine([...enginesEl.children].find(btn => btn.dataset.engine === engine), false);
   const sort = catalog.read("azusa.sort", "default");
   if (sort === "popular" || sort === "name") sortCards(sort);
   else renderContent();

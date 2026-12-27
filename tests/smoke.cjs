@@ -43,6 +43,42 @@ async function run(browser) {
     await page.setViewportSize({ width, height: 810 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   }
+  // 验证个性化操作和快捷键。
+  await click(".more");
+  await click('[data-act="pin"]');
+  await click(".fold");
+  assert.equal(await page.locator(".card:visible").count(), 0);
+  await page.reload();
+  assert.equal(await page.textContent("#pins a"), "Zulu");
+  assert.equal(await page.locator(".card:visible").count(), 0);
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("example");
+  assert.equal(await page.locator("#suggestions [role=option]").count(), 2);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  assert.equal(await page.evaluate(() => window.lastOpened), fixture[0].sites[1].url);
+  await page.keyboard.press("Escape");
+  await click(".fold");
+  await click('[data-go="recent"]');
+  assert.equal(await page.textContent("#visited a"), "Alpha");
+  await click("#forget");
+  await click("#historyDialog [data-close]");
+  await page.setViewportSize({width: 390, height: 844});
+  await click('.dock [data-go="nav"]');
+  await click(".nav-item");
+  await click('.dock [data-go="settings"]');
+  await page.selectOption('[name="density"]', "compact");
+  await page.selectOption('[name="theme"]', "dark");
+  await page.selectOption('[name="wallpaper"]', "off");
+  await page.uncheck('[name="history"]');
+  await Promise.all([page.waitForEvent("load"), click("#options .active")]);
+  assert.equal(await page.getAttribute("html", "data-theme"), "dark");
+  assert.equal(await page.getAttribute("html", "data-density"), "compact");
+  assert.equal(await page.getAttribute("html", "data-has-wp"), "off");
+  await click('.dock [data-go="home"]');
+  await page.setViewportSize({width: 1440, height: 810});
+
   const original = await page.locator(".card").first().elementHandle();
   await page.keyboard.press("/");
   await page.keyboard.type("a.example.org");
@@ -73,6 +109,23 @@ async function run(browser) {
   await click('[data-tab="data"]');
   const exported = await page.inputValue("#exportPreview");
   assert(exported.includes("Edited"));
+  const html = `<!DOCTYPE NETSCAPE-Bookmark-file-1>
+    <DL><p><DT><H3>开发</H3><DL><p><DT><H3>文档</H3><DL><p>
+    <DT><A HREF="https://docs.example.org/?x=1&amp;y=2">Docs &amp; Tools</A>
+    <DT><A HREF="https://docs.example.org/?x=1&amp;y=2">Duplicate</A>
+    <DT><A HREF="file:///local">Local</A></DL></DL></DL>`;
+  await page.setInputFiles("#bookmarkFile", { name: "test.html", mimeType: "text/html", buffer: Buffer.from(html) });
+  await click("#mergeBookmarks");
+  await page.waitForFunction(() => document.querySelector("#bookmarkStatus").textContent);
+  assert.match(await page.textContent("#bookmarkStatus"), /添加 1 .*跳过 2/);
+  assert((await page.inputValue("#exportPreview")).includes("开发 / 文档"));
+  const [download] = await Promise.all([page.waitForEvent("download"), click("#exportBookmarks")]);
+  const bookmarkText = require("node:fs").readFileSync(await download.path(), "utf8");
+  assert(bookmarkText.includes("Docs &amp; Tools"));
+  assert(!bookmarkText.includes("Duplicate"));
+  await click("#undoBtn");
+  assert.equal(await page.inputValue("#exportPreview"), exported);
+
   const importText = async text => {
     await page.fill("#importInput", text);
     await click("#importBtn");
@@ -97,6 +150,16 @@ async function run(browser) {
   await page.waitForFunction(() => !document.querySelector("#ghPushBtn").disabled);
   assert.deepEqual(requests, ["GET", "PUT", "GET", "PUT"]);
   assert.deepEqual(commits, [exported, exported]);
+  // 即使已开启自动推送，合并私人书签也只应写入本机。
+  await click("#mergeBookmarks");
+  await page.waitForFunction(() => document.querySelector("#exportPreview").value.includes("Docs & Tools"));
+  await click("#saveBtn");
+  await page.waitForFunction(() => document.querySelector("#toast").textContent.includes("手动推送"));
+  await page.reload();
+  await click('[data-tab="data"]');
+  await click("#saveBtn");
+  await page.waitForFunction(() => document.querySelector("#toast").textContent.includes("手动推送"));
+  assert.deepEqual(requests, ["GET", "PUT", "GET", "PUT"]);
   assert.deepEqual(errors, []);
 }
 
